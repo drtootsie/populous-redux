@@ -1,8 +1,22 @@
 # Populous Redux Roadmap
 
-## Core Gameplay Loop
-- [ ] **Tile Heightmap & Terrain Sculpting:** Fast grid heightmap with raise/lower cursor (`LT`/`RT`), water shoreline, and flatland detection.
-- [ ] **Tribal Settlements & Papal Magnet:** Followers auto-build huts on flat tiles, upgrade to castles, and rally to the Papal Magnet (`A`).
-- [ ] **Mana Economy & Disasters:** Swamp, Volcano, Earthquake, Flood, Lightning, and Armageddon all-out battle.
-- [ ] **Rival God AI & Procedural Islands:** Competing tribe AI + multi-island campaign progression.
-- [ ] **Persistent Achievements:** Conquest & disaster unlocks via `SDL_GetPrefPath()`.
+Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
+
+## 1. Terrain Engine & Settlements
+- [ ] **Fast Tile Heightmap & Waterline:** Instant raise/lower sculpting (`LT`/`RT`), coastal erosion, and flatland plateau detection.
+- [ ] **Auto-Building Huts & Castles:** Followers automatically construct tents on 1x1 flats and upgrade to huts, farms, and stone castles on larger plateaus.
+- [ ] **Papal Magnet & Settlement Modes:** Place rally magnet (`A`), set tribe behavior (*Settle*, *Gather*, *Fight*, *Go to Magnet*).
+- [ ] **Knight & Leader Promotion:** Convert your strongest follower into a Paladin/Knight who marches out to burn rival settlements.
+
+## 2. Mana Economy & Disasters / Miracles
+- [ ] **Mana Pool & Population Scaling:** Followers pray in houses to generate Mana; higher population accelerates miracle cooldowns.
+- [ ] **Earth & Nature Disasters:** Cast *Swamp* (bog traps), *Earthquake* (fractures flatlands), *Flood* (raises sea level), *Whirlwind*.
+- [ ] **Fire & Sky Disasters:** Cast *Volcano* (erupts permanent lava peak), *Lightning Storm*, *Meteor Strike*, and *Fire Rain*.
+- [ ] **Blessings & Buffs:** *Fertile Land*, *Shield Aura*, *Convert Wildmen*, and *Speed March*.
+- [ ] **Armageddon End-Game:** Both gods' tribes abandon huts and charge to the center for a final winner-take-all battle.
+
+## 3. Campaign, AI & Achievements
+- [ ] **Rival God AI:** Competing god that sculpts its own flatlands, builds castles, sends Knights, and casts counter-disasters.
+- [ ] **Procedural Island Conquest (10+ Worlds):** *Genesis Plains*, *Volcanic Archipelago*, *Frozen Fjord*, *Desert Atoll* with unique rules.
+- [ ] **Controller-First God Cursor & Radial Wheel:** Smooth Left Stick panning, `RB` miracle wheel, and minimap jump.
+- [ ] **Persistent Achievements (`SDL_GetPrefPath`):** *World Shaper*, *Armageddon Victor*, *Volcano Architect*, *Zero-Loss Conquest*.
