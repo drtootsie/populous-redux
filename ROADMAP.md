@@ -6,6 +6,8 @@ Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
 - [ ] **Fast Tile Heightmap & Waterline:** Instant raise/lower sculpting (`LT`/`RT`), coastal erosion, and flatland plateau detection.
 - [ ] **Auto-Building Huts & Castles:** Followers automatically construct tents on 1x1 flats and upgrade to huts, farms, and stone castles on larger plateaus.
 - [ ] **Papal Magnet & Settlement Modes:** Place rally magnet (`A`), set tribe behavior (*Settle*, *Gather*, *Fight*, *Go to Magnet*).
+- [ ] **Dandori Squad Whistle & Charge (*Pikmin 4*):** Quick-whistle nearby followers (`X`) and command an instant rush (`Y`) onto enemy castles.
+- [ ] **Siege Bastion Upgrades (*AoE: Castle Siege*):** Upgrade stone castles with defensive arrow towers and long-range catapults.
 - [ ] **Knight & Leader Promotion:** Convert your strongest follower into a Paladin/Knight who marches out to burn rival settlements.
 
 ## 2. Mana Economy & Disasters / Miracles
