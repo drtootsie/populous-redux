@@ -25,7 +25,7 @@
 
   <Applications>
     <Application Id="App"
-      Executable="$targetnametoken$.exe"
+      Executable="populous_redux.exe"
       EntryPoint="PopulousRedux.App">
       <uap:VisualElements
           DisplayName="Populous Redux"
