@@ -9,6 +9,7 @@ find_package(SDL2 REQUIRED)
 
 set(SOURCES
     src/main.cpp
+    src/terrain.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
@@ -41,4 +42,16 @@ if(MSVC)
     target_compile_options(populous_redux PRIVATE /W4)
 else()
     target_compile_options(populous_redux PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
+    enable_testing()
+    add_executable(test_terrain tests/test_terrain.cpp src/terrain.cpp)
+    target_include_directories(test_terrain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    if(MSVC)
+        target_compile_options(test_terrain PRIVATE /W4)
+    else()
+        target_compile_options(test_terrain PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME terrain_tests COMMAND test_terrain)
 endif()
