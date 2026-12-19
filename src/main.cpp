@@ -14,9 +14,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "settlement_sim.hpp"
 #include "terrain_sim.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <vector>
 
@@ -46,6 +48,78 @@ void setTileColor(SDL_Renderer* renderer, int h, int waterline) {
     } else {
         SDL_SetRenderDrawColor(renderer, 226, 232, 240, 255);
     }
+}
+
+void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileSize) {
+    const int px = b.x * tileSize;
+    const int py = b.y * tileSize;
+
+    switch (b.type) {
+        case populous::BuildingType::Tent: {
+            SDL_Rect body{px + 10, py + 14, tileSize - 20, tileSize - 22};
+            SDL_SetRenderDrawColor(renderer, 217, 169, 108, 255);
+            SDL_RenderFillRect(renderer, &body);
+            SDL_Rect roof{px + 14, py + 8, tileSize - 28, 6};
+            SDL_SetRenderDrawColor(renderer, 245, 210, 155, 255);
+            SDL_RenderFillRect(renderer, &roof);
+            break;
+        }
+        case populous::BuildingType::Hut: {
+            SDL_Rect body{px + 7, py + 11, tileSize - 14, tileSize - 17};
+            SDL_SetRenderDrawColor(renderer, 168, 102, 56, 255);
+            SDL_RenderFillRect(renderer, &body);
+            SDL_Rect roof{px + 5, py + 6, tileSize - 10, 7};
+            SDL_SetRenderDrawColor(renderer, 214, 134, 64, 255);
+            SDL_RenderFillRect(renderer, &roof);
+            break;
+        }
+        case populous::BuildingType::Farm: {
+            SDL_Rect field{px + 3, py + 5, tileSize - 6, tileSize - 10};
+            SDL_SetRenderDrawColor(renderer, 202, 168, 56, 255);
+            SDL_RenderFillRect(renderer, &field);
+            SDL_Rect barn{px + 8, py + 9, tileSize - 16, tileSize - 18};
+            SDL_SetRenderDrawColor(renderer, 180, 62, 52, 255);
+            SDL_RenderFillRect(renderer, &barn);
+            break;
+        }
+        case populous::BuildingType::Castle: {
+            SDL_Rect keep{px + 4, py + 6, tileSize - 8, tileSize - 12};
+            SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+            SDL_RenderFillRect(renderer, &keep);
+            SDL_Rect towerL{px + 3, py + 3, 9, 10};
+            SDL_Rect towerR{px + tileSize - 12, py + 3, 9, 10};
+            SDL_SetRenderDrawColor(renderer, 203, 213, 225, 255);
+            SDL_RenderFillRect(renderer, &towerL);
+            SDL_RenderFillRect(renderer, &towerR);
+            SDL_Rect gate{px + tileSize / 2 - 4, py + tileSize - 14, 8, 8};
+            SDL_SetRenderDrawColor(renderer, 51, 65, 85, 255);
+            SDL_RenderFillRect(renderer, &gate);
+            break;
+        }
+        case populous::BuildingType::None:
+            break;
+    }
+
+    // Small population fill bar at bottom of tile.
+    const int cap = std::max(1, populous::SettlementSim::capacityFor(b.type));
+    const int barW = std::max(2, ((tileSize - 8) * b.population) / cap);
+    SDL_Rect bgBar{px + 4, py + tileSize - 5, tileSize - 8, 3};
+    SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+    SDL_RenderFillRect(renderer, &bgBar);
+    SDL_Rect fillBar{px + 4, py + tileSize - 5, barW, 3};
+    SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+    SDL_RenderFillRect(renderer, &fillBar);
+}
+
+void drawFollower(SDL_Renderer* renderer, const populous::Follower& f, int tileSize) {
+    const int px = f.x * tileSize + tileSize / 2;
+    const int py = f.y * tileSize + tileSize / 2;
+    SDL_Rect body{px - 4, py - 4, 8, 8};
+    SDL_SetRenderDrawColor(renderer, 240, 249, 255, 255);
+    SDL_RenderFillRect(renderer, &body);
+    SDL_Rect cloak{px - 3, py - 1, 6, 5};
+    SDL_SetRenderDrawColor(renderer, 37, 99, 235, 255);
+    SDL_RenderFillRect(renderer, &cloak);
 }
 
 } // namespace
@@ -84,13 +158,20 @@ int main(int argc, char* argv[]) {
     populous::TerrainMap terrain(kCols, kRows, 0);
     terrain.seedDefaultIsland();
 
+    populous::SettlementSim settlements;
+    settlements.seedInitialFollowers(terrain, 3);
+
     SDL_GameController* controller = openFirstController();
 
     int cx = kCols / 2;
     int cy = kRows / 2;
     bool showPlateaus = true;
+    int simSpeedIndex = 1; // 0=Paused, 1=1x, 2=2x, 3=4x
+    constexpr float kSpeedMultipliers[4] = {0.0f, 1.0f, 2.0f, 4.0f};
     bool running = true;
 
+    Uint32 lastFrameTick = SDL_GetTicks();
+    Uint32 lastTitleTick = lastFrameTick;
     Uint32 lastMoveTick = 0;
     Uint32 lastSculptTick = 0;
     bool prevRtHeld = false;
@@ -98,6 +179,8 @@ int main(int argc, char* argv[]) {
 
     while (running) {
         const Uint32 now = SDL_GetTicks();
+        const float dt = std::min(0.05f, static_cast<float>(now - lastFrameTick) / 1000.0f);
+        lastFrameTick = now;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) {
@@ -132,6 +215,12 @@ int main(int argc, char* argv[]) {
                         if (cx < kCols - 1) ++cx;
                         lastMoveTick = now;
                         break;
+                    case SDL_CONTROLLER_BUTTON_A:
+                        settlements.spawnFollower(terrain, cx, cy);
+                        break;
+                    case SDL_CONTROLLER_BUTTON_B:
+                        simSpeedIndex = (simSpeedIndex + 1) % 4;
+                        break;
                     case SDL_CONTROLLER_BUTTON_X:
                         terrain.erodeCoast(1);
                         break;
@@ -147,6 +236,8 @@ int main(int argc, char* argv[]) {
                     case SDL_CONTROLLER_BUTTON_START:
                         terrain.setWaterline(0);
                         terrain.seedDefaultIsland();
+                        settlements.reset();
+                        settlements.seedInitialFollowers(terrain, 3);
                         break;
                     default:
                         break;
@@ -160,6 +251,8 @@ int main(int argc, char* argv[]) {
                     case SDLK_d: case SDLK_RIGHT: if (cx < kCols - 1) ++cx; break;
                     case SDLK_e: terrain.raiseAt(cx, cy); break;
                     case SDLK_q: terrain.lowerAt(cx, cy); break;
+                    case SDLK_SPACE: settlements.spawnFollower(terrain, cx, cy); break;
+                    case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
                     case SDLK_f: terrain.erodeCoast(1); break;
                     case SDLK_p: showPlateaus = !showPlateaus; break;
                     case SDLK_LEFTBRACKET: terrain.setWaterline(terrain.waterline() - 1); break;
@@ -167,6 +260,8 @@ int main(int argc, char* argv[]) {
                     case SDLK_r:
                         terrain.setWaterline(0);
                         terrain.seedDefaultIsland();
+                        settlements.reset();
+                        settlements.seedInitialFollowers(terrain, 3);
                         break;
                     default: break;
                 }
@@ -206,6 +301,20 @@ int main(int argc, char* argv[]) {
             prevLtHeld = ltHeld;
         }
 
+        settlements.step(terrain, dt * kSpeedMultipliers[simSpeedIndex]);
+
+        if (now - lastTitleTick >= 250) {
+            lastTitleTick = now;
+            const auto st = settlements.stats();
+            char title[160];
+            std::snprintf(
+                title, sizeof(title),
+                "Populous Redux | Pop:%d (T:%d H:%d F:%d C:%d) | Mana:%.0f | Speed:%dx",
+                st.totalPopulation, st.tents, st.huts, st.farms, st.castles,
+                st.mana, static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+            SDL_SetWindowTitle(window, title);
+        }
+
         SDL_SetRenderDrawColor(renderer, 11, 30, 45, 255);
         SDL_RenderClear(renderer);
 
@@ -230,6 +339,25 @@ int main(int argc, char* argv[]) {
                 };
                 SDL_RenderDrawRect(renderer, &rect);
             }
+        }
+
+        for (const auto& b : settlements.buildings()) {
+            drawBuilding(renderer, b, kTileSize);
+        }
+        for (const auto& f : settlements.followers()) {
+            drawFollower(renderer, f, kTileSize);
+        }
+
+        // Mana bar HUD (top-left)
+        {
+            const int manaW = static_cast<int>(
+                (200.0f * settlements.mana()) / populous::SettlementSim::kMaxMana);
+            SDL_Rect manaBg{12, 10, 204, 12};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
+            SDL_RenderFillRect(renderer, &manaBg);
+            SDL_Rect manaFill{14, 12, std::clamp(manaW, 0, 200), 8};
+            SDL_SetRenderDrawColor(renderer, 168, 85, 247, 255);
+            SDL_RenderFillRect(renderer, &manaFill);
         }
 
         SDL_Rect outerCursor{cx * kTileSize, cy * kTileSize, kTileSize, kTileSize};
