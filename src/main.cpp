@@ -36,9 +36,17 @@ SDL_GameController* openFirstController() {
     return nullptr;
 }
 
-void setTileColor(SDL_Renderer* renderer, int h, int waterline) {
-    if (h <= waterline) {
+void setTileColor(SDL_Renderer* renderer, int h, int waterline, bool isLava, bool isFertile) {
+    if (isLava) {
+        SDL_SetRenderDrawColor(renderer, 68, 28, 20, 255);
+    } else if (h <= waterline) {
         SDL_SetRenderDrawColor(renderer, 15, 76, 129, 255);
+    } else if (isFertile) {
+        if (h == waterline + 1) {
+            SDL_SetRenderDrawColor(renderer, 36, 165, 96, 255);
+        } else {
+            SDL_SetRenderDrawColor(renderer, 86, 196, 104, 255);
+        }
     } else if (h == waterline + 1) {
         SDL_SetRenderDrawColor(renderer, 34, 139, 84, 255);
     } else if (h == waterline + 2) {
@@ -47,6 +55,25 @@ void setTileColor(SDL_Renderer* renderer, int h, int waterline) {
         SDL_SetRenderDrawColor(renderer, 163, 140, 95, 255);
     } else {
         SDL_SetRenderDrawColor(renderer, 226, 232, 240, 255);
+    }
+}
+
+void drawTerrainFeature(SDL_Renderer* renderer, int x, int y, int tileSize,
+                        bool isLava, bool isFertile, Uint32 now) {
+    const int px = x * tileSize;
+    const int py = y * tileSize;
+    if (isLava) {
+        const int pulse = static_cast<int>((now / 150u) % 2u);
+        SDL_Rect crust{px + 5, py + 5, tileSize - 10, tileSize - 10};
+        SDL_SetRenderDrawColor(renderer, 185, 55, 24, 255);
+        SDL_RenderFillRect(renderer, &crust);
+        SDL_Rect core{px + 11 - pulse, py + 11 - pulse, tileSize - 22 + pulse * 2, tileSize - 22 + pulse * 2};
+        SDL_SetRenderDrawColor(renderer, 251, 146, 60, 255);
+        SDL_RenderFillRect(renderer, &core);
+    } else if (isFertile) {
+        SDL_Rect border{px + 2, py + 2, tileSize - 5, tileSize - 5};
+        SDL_SetRenderDrawColor(renderer, 163, 230, 53, 255);
+        SDL_RenderDrawRect(renderer, &border);
     }
 }
 
@@ -138,6 +165,12 @@ void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileS
         SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
     }
     SDL_RenderFillRect(renderer, &fillBar);
+
+    if (b.shieldTimer > 0.0f && b.shieldHp > 0) {
+        SDL_Rect shieldBox{px + 1, py + 1, tileSize - 2, tileSize - 2};
+        SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+        SDL_RenderDrawRect(renderer, &shieldBox);
+    }
 }
 
 void drawFollower(SDL_Renderer* renderer, const populous::Follower& f, int tileSize) {
@@ -177,12 +210,25 @@ void drawFollower(SDL_Renderer* renderer, const populous::Follower& f, int tileS
         SDL_RenderDrawRect(renderer, &whistleHalo);
     }
 
+    if (f.shieldTimer > 0.0f && f.shieldHp > 0) {
+        SDL_Rect shieldAura{px - 9, py - 9, 18, 18};
+        SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+        SDL_RenderDrawRect(renderer, &shieldAura);
+    }
+    if (f.speedTimer > 0.0f) {
+        SDL_Rect speedAura{px - 7, py - 7, 14, 14};
+        SDL_SetRenderDrawColor(renderer, 163, 230, 53, 255);
+        SDL_RenderDrawRect(renderer, &speedAura);
+    }
+
     SDL_Rect body{px - 4, py - 4, 8, 8};
     SDL_SetRenderDrawColor(renderer, 240, 249, 255, 255);
     SDL_RenderFillRect(renderer, &body);
     SDL_Rect cloak{px - 3, py - 1, 6, 5};
     if (f.faction == populous::Faction::Enemy) {
         SDL_SetRenderDrawColor(renderer, 220, 38, 38, 255);
+    } else if (f.faction == populous::Faction::Wild) {
+        SDL_SetRenderDrawColor(renderer, 20, 184, 166, 255);
     } else {
         SDL_SetRenderDrawColor(renderer, 37, 99, 235, 255);
     }
@@ -242,6 +288,44 @@ void drawWhirlwind(SDL_Renderer* renderer, const populous::Whirlwind& w, int til
     SDL_RenderFillRect(renderer, &core);
 }
 
+void drawSkyAndFireEffects(SDL_Renderer* renderer, const populous::SettlementSim& sim,
+                           int tileSize, Uint32 now) {
+    for (const auto& v : sim.volcanoes()) {
+        const int jitter = static_cast<int>((now / 70u) % 3u) - 1;
+        SDL_Rect plume{v.x * tileSize + 8 + jitter, v.y * tileSize - 6, tileSize - 16, 12};
+        SDL_SetRenderDrawColor(renderer, 249, 115, 22, 255);
+        SDL_RenderFillRect(renderer, &plume);
+    }
+    for (const auto& m : sim.meteorImpacts()) {
+        const int pad = 4;
+        SDL_Rect ring{
+            (m.x - 1) * tileSize + pad,
+            (m.y - 1) * tileSize + pad,
+            tileSize * 3 - pad * 2,
+            tileSize * 3 - pad * 2
+        };
+        SDL_SetRenderDrawColor(renderer, 249, 115, 22, 255);
+        SDL_RenderDrawRect(renderer, &ring);
+    }
+    for (const auto& d : sim.fireDrops()) {
+        SDL_Rect ember{d.x * tileSize + tileSize / 2 - 5, d.y * tileSize + tileSize / 2 - 5, 10, 10};
+        SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+        SDL_RenderFillRect(renderer, &ember);
+        SDL_Rect core{d.x * tileSize + tileSize / 2 - 2, d.y * tileSize + tileSize / 2 - 2, 4, 4};
+        SDL_SetRenderDrawColor(renderer, 253, 224, 71, 255);
+        SDL_RenderFillRect(renderer, &core);
+    }
+    for (const auto& flash : sim.lightningFlashes()) {
+        const int cx = flash.x * tileSize + tileSize / 2;
+        const int cy = flash.y * tileSize + tileSize / 2;
+        SDL_Rect boltV{cx - 2, flash.y * tileSize - 8, 4, tileSize + 12};
+        SDL_Rect boltH{cx - 8, cy - 2, 16, 4};
+        SDL_SetRenderDrawColor(renderer, 254, 240, 138, 255);
+        SDL_RenderFillRect(renderer, &boltV);
+        SDL_RenderFillRect(renderer, &boltH);
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -280,6 +364,7 @@ int main(int argc, char* argv[]) {
 
     populous::SettlementSim settlements;
     settlements.seedInitialFollowers(terrain, 3);
+    settlements.seedInitialWildmen(terrain, 4);
     settlements.seedEnemyOutpost(terrain);
 
     SDL_GameController* controller = openFirstController();
@@ -341,7 +426,10 @@ int main(int argc, char* argv[]) {
                         lastMoveTick = now;
                         break;
                     case SDL_CONTROLLER_BUTTON_A:
-                        if (rbHeld) {
+                        if (lbHeld) {
+                            settlements.cycleMiracleBackward();
+                            lbChordUsed = true;
+                        } else if (rbHeld) {
                             settlements.castSelectedMiracle(terrain, cx, cy);
                             rbChordUsed = true;
                         } else {
@@ -397,6 +485,7 @@ int main(int argc, char* argv[]) {
                         terrain.seedDefaultIsland();
                         settlements.reset();
                         settlements.seedInitialFollowers(terrain, 3);
+                        settlements.seedInitialWildmen(terrain, 4);
                         settlements.seedEnemyOutpost(terrain);
                         break;
                     default:
@@ -437,6 +526,10 @@ int main(int argc, char* argv[]) {
                     case SDLK_4: settlements.castMiracle(populous::MiracleType::Earthquake, terrain, cx, cy); break;
                     case SDLK_5: settlements.castMiracle(populous::MiracleType::Flood, terrain, cx, cy); break;
                     case SDLK_6: settlements.castMiracle(populous::MiracleType::Whirlwind, terrain, cx, cy); break;
+                    case SDLK_7: settlements.castMiracle(populous::MiracleType::Volcano, terrain, cx, cy); break;
+                    case SDLK_8: settlements.castMiracle(populous::MiracleType::LightningStorm, terrain, cx, cy); break;
+                    case SDLK_9: settlements.castMiracle(populous::MiracleType::MeteorStrike, terrain, cx, cy); break;
+                    case SDLK_0: settlements.castMiracle(populous::MiracleType::FireRain, terrain, cx, cy); break;
                     case SDLK_k: settlements.promoteStrongestFollowerToKnight(cx, cy); break;
                     case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
                     case SDLK_f: terrain.erodeCoast(1); break;
@@ -448,6 +541,7 @@ int main(int argc, char* argv[]) {
                         terrain.seedDefaultIsland();
                         settlements.reset();
                         settlements.seedInitialFollowers(terrain, 3);
+                        settlements.seedInitialWildmen(terrain, 4);
                         settlements.seedEnemyOutpost(terrain);
                         break;
                     default: break;
@@ -495,6 +589,7 @@ int main(int argc, char* argv[]) {
             const auto st = settlements.stats();
             const auto sel = settlements.selectedMiracle();
             const float cd = settlements.miracleCooldown(sel);
+            const float mps = settlements.manaPerSecond(terrain);
             char title[240];
             std::snprintf(
                 title, sizeof(title),
@@ -504,7 +599,7 @@ int main(int argc, char* argv[]) {
                 populous::SettlementSim::miracleManaCost(sel),
                 settlements.isMiracleReady(sel) ? "RDY " : "CD:",
                 cd,
-                st.totalPopulation, st.mana, st.manaPerSecond, st.cooldownMultiplier,
+                st.totalPopulation, st.mana, mps, st.cooldownMultiplier,
                 static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
             SDL_SetWindowTitle(window, title);
         }
@@ -515,9 +610,14 @@ int main(int argc, char* argv[]) {
         for (int y = 0; y < kRows; ++y) {
             for (int x = 0; x < kCols; ++x) {
                 const int h = terrain.heightAt(x, y);
+                const bool lava = terrain.isLava(x, y);
+                const bool fertile = terrain.isFertile(x, y);
                 SDL_Rect tile{x * kTileSize, y * kTileSize, kTileSize - 1, kTileSize - 1};
-                setTileColor(renderer, h, terrain.waterline());
+                setTileColor(renderer, h, terrain.waterline(), lava, fertile);
                 SDL_RenderFillRect(renderer, &tile);
+                if (lava || fertile) {
+                    drawTerrainFeature(renderer, x, y, kTileSize, lava, fertile, now);
+                }
             }
         }
 
@@ -548,6 +648,7 @@ int main(int argc, char* argv[]) {
         for (const auto& w : settlements.whirlwinds()) {
             drawWhirlwind(renderer, w, kTileSize, now);
         }
+        drawSkyAndFireEffects(renderer, settlements, kTileSize, now);
 
         // Mana bar & Miracle readiness HUD (top-left)
         {
@@ -576,6 +677,20 @@ int main(int argc, char* argv[]) {
                 SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
             }
             SDL_RenderFillRect(renderer, &cdFill);
+
+            SDL_Rect catBadge{312, 10, 12, 12};
+            switch (populous::SettlementSim::miracleCategory(sel)) {
+                case populous::MiracleCategory::EarthNature:
+                    SDL_SetRenderDrawColor(renderer, 34, 197, 94, 255);
+                    break;
+                case populous::MiracleCategory::FireSky:
+                    SDL_SetRenderDrawColor(renderer, 249, 115, 22, 255);
+                    break;
+                case populous::MiracleCategory::Blessing:
+                    SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+                    break;
+            }
+            SDL_RenderFillRect(renderer, &catBadge);
         }
 
         SDL_Rect outerCursor{cx * kTileSize, cy * kTileSize, kTileSize, kTileSize};
