@@ -205,6 +205,43 @@ void drawPapalMagnet(SDL_Renderer* renderer, const populous::PapalMagnet& magnet
     SDL_RenderFillRect(renderer, &hBar);
 }
 
+void drawSwampTrap(SDL_Renderer* renderer, const populous::SwampTrap& s, int tileSize) {
+    const int px = s.x * tileSize;
+    const int py = s.y * tileSize;
+    SDL_Rect bog{px + 3, py + 3, tileSize - 6, tileSize - 6};
+    SDL_SetRenderDrawColor(renderer, 74, 85, 58, 255);
+    SDL_RenderFillRect(renderer, &bog);
+
+    SDL_Rect pool{px + 9, py + 11, tileSize - 18, tileSize - 20};
+    SDL_SetRenderDrawColor(renderer, 132, 204, 22, 255);
+    SDL_RenderDrawRect(renderer, &pool);
+
+    SDL_Rect bubbleA{px + 12, py + 14, 4, 4};
+    SDL_Rect bubbleB{px + tileSize - 16, py + tileSize - 16, 4, 4};
+    SDL_SetRenderDrawColor(renderer, 190, 242, 100, 255);
+    SDL_RenderFillRect(renderer, &bubbleA);
+    SDL_RenderFillRect(renderer, &bubbleB);
+}
+
+void drawWhirlwind(SDL_Renderer* renderer, const populous::Whirlwind& w, int tileSize, Uint32 now) {
+    const int px = w.x * tileSize + tileSize / 2;
+    const int py = w.y * tileSize + tileSize / 2;
+    const int phase = static_cast<int>((now / 80u) % 4u);
+    const int offset = (phase < 2) ? 2 : -2;
+
+    SDL_Rect outer{w.x * tileSize + 2, w.y * tileSize + 2, tileSize - 4, tileSize - 4};
+    SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+    SDL_RenderDrawRect(renderer, &outer);
+
+    SDL_Rect mid{px - 10 + offset, py - 10 - offset, 20, 20};
+    SDL_SetRenderDrawColor(renderer, 186, 230, 253, 255);
+    SDL_RenderDrawRect(renderer, &mid);
+
+    SDL_Rect core{px - 4 - offset, py - 4 + offset, 8, 8};
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderFillRect(renderer, &core);
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -262,6 +299,8 @@ int main(int argc, char* argv[]) {
     bool prevLtHeld = false;
     bool lbHeld = false;
     bool lbChordUsed = false;
+    bool rbHeld = false;
+    bool rbChordUsed = false;
 
     while (running) {
         const Uint32 now = SDL_GetTicks();
@@ -302,12 +341,20 @@ int main(int argc, char* argv[]) {
                         lastMoveTick = now;
                         break;
                     case SDL_CONTROLLER_BUTTON_A:
-                        settlements.placeMagnet(terrain, cx, cy);
+                        if (rbHeld) {
+                            settlements.castSelectedMiracle(terrain, cx, cy);
+                            rbChordUsed = true;
+                        } else {
+                            settlements.placeMagnet(terrain, cx, cy);
+                        }
                         break;
                     case SDL_CONTROLLER_BUTTON_B:
                         if (lbHeld) {
                             settlements.promoteStrongestFollowerToKnight(cx, cy);
                             lbChordUsed = true;
+                        } else if (rbHeld) {
+                            settlements.cycleMiracle();
+                            rbChordUsed = true;
                         } else {
                             settlements.cycleTribeMode();
                         }
@@ -316,6 +363,9 @@ int main(int argc, char* argv[]) {
                         if (lbHeld) {
                             settlements.upgradeCastleArrowTower(cx, cy);
                             lbChordUsed = true;
+                        } else if (rbHeld) {
+                            settlements.castMiracle(populous::MiracleType::Swamp, terrain, cx, cy);
+                            rbChordUsed = true;
                         } else {
                             settlements.whistleFollowers(cx, cy);
                         }
@@ -324,6 +374,9 @@ int main(int argc, char* argv[]) {
                         if (lbHeld) {
                             settlements.upgradeCastleCatapult(cx, cy);
                             lbChordUsed = true;
+                        } else if (rbHeld) {
+                            settlements.castMiracle(populous::MiracleType::Earthquake, terrain, cx, cy);
+                            rbChordUsed = true;
                         } else {
                             settlements.chargeNearestEnemyCastle(cx, cy);
                         }
@@ -336,7 +389,8 @@ int main(int argc, char* argv[]) {
                         lbChordUsed = false;
                         break;
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-                        terrain.setWaterline(terrain.waterline() + 1);
+                        rbHeld = true;
+                        rbChordUsed = false;
                         break;
                     case SDL_CONTROLLER_BUTTON_START:
                         terrain.setWaterline(0);
@@ -355,6 +409,12 @@ int main(int argc, char* argv[]) {
                     }
                     lbHeld = false;
                     lbChordUsed = false;
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+                    if (rbHeld && !rbChordUsed) {
+                        terrain.setWaterline(terrain.waterline() + 1);
+                    }
+                    rbHeld = false;
+                    rbChordUsed = false;
                 }
             } else if (e.type == SDL_KEYDOWN) {
                 switch (e.key.keysym.sym) {
@@ -367,10 +427,16 @@ int main(int argc, char* argv[]) {
                     case SDLK_q: terrain.lowerAt(cx, cy); break;
                     case SDLK_SPACE: settlements.placeMagnet(terrain, cx, cy); break;
                     case SDLK_m: settlements.cycleTribeMode(); break;
+                    case SDLK_n: settlements.cycleMiracle(); break;
+                    case SDLK_g: case SDLK_RETURN: settlements.castSelectedMiracle(terrain, cx, cy); break;
                     case SDLK_x: settlements.whistleFollowers(cx, cy); break;
                     case SDLK_c: settlements.chargeNearestEnemyCastle(cx, cy); break;
                     case SDLK_1: settlements.upgradeCastleArrowTower(cx, cy); break;
                     case SDLK_2: settlements.upgradeCastleCatapult(cx, cy); break;
+                    case SDLK_3: settlements.castMiracle(populous::MiracleType::Swamp, terrain, cx, cy); break;
+                    case SDLK_4: settlements.castMiracle(populous::MiracleType::Earthquake, terrain, cx, cy); break;
+                    case SDLK_5: settlements.castMiracle(populous::MiracleType::Flood, terrain, cx, cy); break;
+                    case SDLK_6: settlements.castMiracle(populous::MiracleType::Whirlwind, terrain, cx, cy); break;
                     case SDLK_k: settlements.promoteStrongestFollowerToKnight(cx, cy); break;
                     case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
                     case SDLK_f: terrain.erodeCoast(1); break;
@@ -427,14 +493,19 @@ int main(int argc, char* argv[]) {
         if (now - lastTitleTick >= 250) {
             lastTitleTick = now;
             const auto st = settlements.stats();
-            char title[200];
+            const auto sel = settlements.selectedMiracle();
+            const float cd = settlements.miracleCooldown(sel);
+            char title[240];
             std::snprintf(
                 title, sizeof(title),
-                "Populous Redux | Mode:%s | Squad:%d/%d | Knights:%d | AT:%d Cat:%d | Enemy:%d | Pop:%d | Mana:%.0f | %dx",
+                "Populous Redux | Mode:%s | Mir:%s(%.0f,%s%.1fs) | Pop:%d | Mana:%.0f(+%.1f/s) | CDx%.2f | %dx",
                 populous::SettlementSim::tribeModeName(settlements.tribeMode()),
-                st.whistledFollowers, st.chargingFollowers, st.knights,
-                st.arrowTowers, st.catapults, st.enemyBuildings,
-                st.totalPopulation, st.mana, static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+                populous::SettlementSim::miracleName(sel),
+                populous::SettlementSim::miracleManaCost(sel),
+                settlements.isMiracleReady(sel) ? "RDY " : "CD:",
+                cd,
+                st.totalPopulation, st.mana, st.manaPerSecond, st.cooldownMultiplier,
+                static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
             SDL_SetWindowTitle(window, title);
         }
 
@@ -464,6 +535,9 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        for (const auto& s : settlements.swamps()) {
+            drawSwampTrap(renderer, s, kTileSize);
+        }
         for (const auto& b : settlements.buildings()) {
             drawBuilding(renderer, b, kTileSize);
         }
@@ -471,8 +545,11 @@ int main(int argc, char* argv[]) {
         for (const auto& f : settlements.followers()) {
             drawFollower(renderer, f, kTileSize);
         }
+        for (const auto& w : settlements.whirlwinds()) {
+            drawWhirlwind(renderer, w, kTileSize, now);
+        }
 
-        // Mana bar HUD (top-left)
+        // Mana bar & Miracle readiness HUD (top-left)
         {
             const int manaW = static_cast<int>(
                 (200.0f * settlements.mana()) / populous::SettlementSim::kMaxMana);
@@ -482,6 +559,23 @@ int main(int argc, char* argv[]) {
             SDL_Rect manaFill{14, 12, std::clamp(manaW, 0, 200), 8};
             SDL_SetRenderDrawColor(renderer, 168, 85, 247, 255);
             SDL_RenderFillRect(renderer, &manaFill);
+
+            const auto sel = settlements.selectedMiracle();
+            const float baseCd = std::max(0.01f, populous::SettlementSim::miracleBaseCooldown(sel));
+            const float curCd = settlements.miracleCooldown(sel);
+            const float readyFrac = std::clamp(1.0f - (curCd / baseCd), 0.0f, 1.0f);
+            SDL_Rect cdBg{224, 10, 84, 12};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
+            SDL_RenderFillRect(renderer, &cdBg);
+            SDL_Rect cdFill{226, 12, static_cast<int>(80.0f * readyFrac), 8};
+            if (settlements.isMiracleReady(sel)) {
+                SDL_SetRenderDrawColor(renderer, 34, 197, 94, 255);
+            } else if (curCd > 0.0f) {
+                SDL_SetRenderDrawColor(renderer, 251, 191, 36, 255);
+            } else {
+                SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+            }
+            SDL_RenderFillRect(renderer, &cdFill);
         }
 
         SDL_Rect outerCursor{cx * kTileSize, cy * kTileSize, kTileSize, kTileSize};
