@@ -43,6 +43,15 @@ struct Building {
     int population = 1;
     int hp = 10;
     float growthProgress = 0.0f;
+    bool hasArrowTower = false;
+    bool hasCatapult = false;
+    float arrowTowerTimer = 0.0f;
+    float catapultTimer = 0.0f;
+};
+
+enum class FollowerRole : std::uint8_t {
+    Villager = 0,
+    Knight = 1
 };
 
 struct Follower {
@@ -50,7 +59,9 @@ struct Follower {
     int x = 0;
     int y = 0;
     Faction faction = Faction::Player;
+    FollowerRole role = FollowerRole::Villager;
     int hp = 3;
+    int strength = 1;
     bool whistled = false;
     bool charging = false;
     float moveTimer = 0.0f;
@@ -63,6 +74,9 @@ struct SettlementStats {
     int huts = 0;
     int farms = 0;
     int castles = 0;
+    int arrowTowers = 0;
+    int catapults = 0;
+    int knights = 0;
     int housedPopulation = 0;
     int wanderingFollowers = 0;
     int totalPopulation = 0;
@@ -78,6 +92,18 @@ public:
     static constexpr int kMinBuildingSpacing = 2; // Chebyshev distance between buildings
     static constexpr int kMaxWanderingFollowers = 64;
     static constexpr float kMaxMana = 1000.0f;
+    static constexpr float kArrowTowerManaCost = 40.0f;
+    static constexpr float kCatapultManaCost = 75.0f;
+    static constexpr float kKnightPromotionManaCost = 50.0f;
+    static constexpr int kArrowTowerRange = 4;
+    static constexpr int kCatapultRange = 9;
+    static constexpr float kArrowTowerInterval = 0.6f;
+    static constexpr float kCatapultInterval = 1.6f;
+    static constexpr int kArrowTowerDamage = 2;
+    static constexpr int kCatapultDamage = 6;
+    static constexpr int kBastionHpBonus = 15;
+    static constexpr int kKnightHp = 12;
+    static constexpr int kKnightStrength = 4;
 
     static constexpr int capacityFor(BuildingType type) noexcept {
         switch (type) {
@@ -132,6 +158,12 @@ public:
             case BuildingType::None: return 0;
         }
         return 0;
+    }
+
+    static constexpr int maxHpFor(const Building& b) noexcept {
+        return maxHpFor(b.type)
+             + (b.hasArrowTower ? kBastionHpBonus : 0)
+             + (b.hasCatapult ? kBastionHpBonus : 0);
     }
 
     static constexpr const char* tribeModeName(TribeMode mode) noexcept {
@@ -250,6 +282,108 @@ public:
     }
 
     TribeMode tribeMode() const noexcept { return tribeMode_; }
+
+    void grantMana(float amount) noexcept {
+        mana_ = std::clamp(mana_ + amount, 0.0f, kMaxMana);
+    }
+
+    /// Siege Bastion Upgrade (AoE: Castle Siege): equips a stone Castle with a defensive arrow tower.
+    bool upgradeCastleArrowTower(int x, int y, Faction faction = Faction::Player) noexcept {
+        Building* b = mutableBuildingAt(x, y);
+        if (!b || b->faction != faction || b->type != BuildingType::Castle || b->hasArrowTower) {
+            return false;
+        }
+        if (faction == Faction::Player) {
+            if (mana_ < kArrowTowerManaCost) return false;
+            mana_ -= kArrowTowerManaCost;
+        }
+        b->hasArrowTower = true;
+        b->arrowTowerTimer = kArrowTowerInterval;
+        b->hp = std::min(maxHpFor(*b), b->hp + kBastionHpBonus);
+        return true;
+    }
+
+    /// Siege Bastion Upgrade (AoE: Castle Siege): equips a stone Castle with a long-range catapult.
+    bool upgradeCastleCatapult(int x, int y, Faction faction = Faction::Player) noexcept {
+        Building* b = mutableBuildingAt(x, y);
+        if (!b || b->faction != faction || b->type != BuildingType::Castle || b->hasCatapult) {
+            return false;
+        }
+        if (faction == Faction::Player) {
+            if (mana_ < kCatapultManaCost) return false;
+            mana_ -= kCatapultManaCost;
+        }
+        b->hasCatapult = true;
+        b->catapultTimer = kCatapultInterval;
+        b->hp = std::min(maxHpFor(*b), b->hp + kBastionHpBonus);
+        return true;
+    }
+
+    /// Knight & Leader Promotion: converts the strongest available player follower
+    /// into an autonomous Paladin/Knight who marches out to burn rival settlements.
+    /// Returns the promoted follower's id, or 0 if insufficient mana or no follower is available.
+    std::uint32_t promoteStrongestFollowerToKnight(int cx = 0, int cy = 0) {
+        if (mana_ < kKnightPromotionManaCost) return 0;
+
+        Follower* best = nullptr;
+        int bestDist = 1'000'000;
+        for (auto& f : followers_) {
+            if (f.faction != Faction::Player || f.hp <= 0 || f.role == FollowerRole::Knight) {
+                continue;
+            }
+            const int dist = std::max(std::abs(f.x - cx), std::abs(f.y - cy));
+            if (!best ||
+                f.hp > best->hp ||
+                (f.hp == best->hp && f.strength > best->strength) ||
+                (f.hp == best->hp && f.strength == best->strength && dist < bestDist) ||
+                (f.hp == best->hp && f.strength == best->strength && dist == bestDist && f.id < best->id)) {
+                best = &f;
+                bestDist = dist;
+            }
+        }
+
+        if (best) {
+            mana_ -= kKnightPromotionManaCost;
+            best->role = FollowerRole::Knight;
+            best->hp = std::max(best->hp + 9, kKnightHp);
+            best->strength = kKnightStrength;
+            best->whistled = false;
+            best->charging = false;
+            return best->id;
+        }
+
+        // If no wandering villager is available, rally one from the strongest multi-occupant building.
+        if (static_cast<int>(followers_.size()) >= kMaxWanderingFollowers) return 0;
+        Building* bestBuilding = nullptr;
+        int bestBuildingDist = 1'000'000;
+        for (auto& b : buildings_) {
+            if (b.faction != Faction::Player || b.hp <= 0 || b.population <= 1) continue;
+            const int dist = std::max(std::abs(b.x - cx), std::abs(b.y - cy));
+            if (!bestBuilding ||
+                b.population > bestBuilding->population ||
+                (b.population == bestBuilding->population && dist < bestBuildingDist)) {
+                bestBuilding = &b;
+                bestBuildingDist = dist;
+            }
+        }
+        if (!bestBuilding) return 0;
+
+        mana_ -= kKnightPromotionManaCost;
+        --bestBuilding->population;
+        Follower knight;
+        knight.id = nextId_++;
+        knight.x = bestBuilding->x;
+        knight.y = bestBuilding->y;
+        knight.faction = Faction::Player;
+        knight.role = FollowerRole::Knight;
+        knight.hp = kKnightHp;
+        knight.strength = kKnightStrength;
+        rngSeed_ = rngSeed_ * 1664525u + 1013904223u;
+        knight.rngState = rngSeed_ ^ (knight.id * 2654435761u);
+        if (knight.rngState == 0) knight.rngState = 1;
+        followers_.push_back(knight);
+        return knight.id;
+    }
 
     /// Dandori Squad Whistle (X): marks nearby player followers as whistled
     /// and rallies 1 follower from nearby multi-occupant friendly buildings.
@@ -372,6 +506,7 @@ public:
                 ++s.wanderingFollowers;
                 if (f.whistled) ++s.whistledFollowers;
                 if (f.charging) ++s.chargingFollowers;
+                if (f.role == FollowerRole::Knight) ++s.knights;
             } else {
                 ++s.enemyFollowers;
             }
@@ -382,6 +517,8 @@ public:
                 continue;
             }
             s.housedPopulation += b.population;
+            if (b.hasArrowTower) ++s.arrowTowers;
+            if (b.hasCatapult) ++s.catapults;
             switch (b.type) {
                 case BuildingType::Tent: ++s.tents; break;
                 case BuildingType::Hut: ++s.huts; break;
@@ -463,12 +600,13 @@ private:
         return false;
     }
 
-    const Building* findNearestEnemyBuilding(int x, int y, bool preferCastle) const noexcept {
+    const Building* findNearestBuildingForFaction(int x, int y, Faction targetFaction,
+                                                  bool preferCastle) const noexcept {
         const Building* best = nullptr;
         int bestDist = 1'000'000;
         if (preferCastle) {
             for (const auto& b : buildings_) {
-                if (b.faction != Faction::Enemy || b.hp <= 0) continue;
+                if (b.faction != targetFaction || b.hp <= 0) continue;
                 if (b.type != BuildingType::Castle) continue;
                 const int d = std::abs(b.x - x) + std::abs(b.y - y);
                 if (d < bestDist) {
@@ -479,11 +617,32 @@ private:
             if (best) return best;
         }
         for (const auto& b : buildings_) {
-            if (b.faction != Faction::Enemy || b.hp <= 0) continue;
+            if (b.faction != targetFaction || b.hp <= 0) continue;
             const int d = std::abs(b.x - x) + std::abs(b.y - y);
             if (d < bestDist) {
                 bestDist = d;
                 best = &b;
+            }
+        }
+        return best;
+    }
+
+    const Building* findNearestEnemyBuilding(int x, int y, bool preferCastle) const noexcept {
+        return findNearestBuildingForFaction(x, y, Faction::Enemy, preferCastle);
+    }
+
+    Follower* findNearestFollowerForFaction(int x, int y, Faction targetFaction,
+                                            int maxChebyshevDist) noexcept {
+        Follower* best = nullptr;
+        int bestDist = 1'000'000;
+        for (auto& f : followers_) {
+            if (f.faction != targetFaction || f.hp <= 0) continue;
+            const int cheb = std::max(std::abs(f.x - x), std::abs(f.y - y));
+            if (cheb > maxChebyshevDist) continue;
+            const int manhattan = std::abs(f.x - x) + std::abs(f.y - y);
+            if (manhattan < bestDist) {
+                bestDist = manhattan;
+                best = &f;
             }
         }
         return best;
@@ -542,8 +701,12 @@ private:
                    support < requiredPlateauFor(it->type)) {
                 it->type = static_cast<BuildingType>(static_cast<int>(it->type) - 1);
             }
+            if (it->type != BuildingType::Castle) {
+                it->hasArrowTower = false;
+                it->hasCatapult = false;
+            }
             it->population = std::min(it->population, capacityFor(it->type));
-            it->hp = std::min(it->hp, maxHpFor(it->type));
+            it->hp = std::min(it->hp, maxHpFor(*it));
             ++it;
         }
 
@@ -559,6 +722,7 @@ private:
     void updateFollowers(const TerrainMap& terrain, float dt) {
         constexpr float kMoveInterval = 0.28f;
         constexpr float kChargeMoveInterval = 0.14f;
+        constexpr float kKnightMoveInterval = 0.16f;
         constexpr float kAttackInterval = 0.28f;
 
         std::vector<Follower> remaining;
@@ -567,6 +731,52 @@ private:
         for (std::size_t idx = 0; idx < followers_.size(); ++idx) {
             Follower f = followers_[idx];
             if (f.hp <= 0) continue;
+
+            // Paladin/Knight behavior: autonomous crusade to burn rival settlements.
+            if (f.role == FollowerRole::Knight) {
+                const Faction targetFaction =
+                    (f.faction == Faction::Player) ? Faction::Enemy : Faction::Player;
+                f.actionTimer += dt;
+                bool engaged = false;
+                if (f.actionTimer >= kAttackInterval) {
+                    if (attackAdjacentEnemy(f.x, f.y, f.faction, f.strength)) {
+                        f.actionTimer -= kAttackInterval;
+                        engaged = true;
+                    } else {
+                        f.actionTimer = kAttackInterval;
+                    }
+                }
+                if (!engaged) {
+                    f.moveTimer += dt;
+                    if (f.moveTimer >= kKnightMoveInterval) {
+                        f.moveTimer -= kKnightMoveInterval;
+                        int targetX = 0;
+                        int targetY = 0;
+                        bool hasTarget = false;
+                        if (const Building* eb = findNearestBuildingForFaction(f.x, f.y, targetFaction, false)) {
+                            targetX = eb->x;
+                            targetY = eb->y;
+                            hasTarget = true;
+                        } else if (const Follower* ef = findNearestFollowerForFaction(f.x, f.y, targetFaction, 1'000'000)) {
+                            targetX = ef->x;
+                            targetY = ef->y;
+                            hasTarget = true;
+                        }
+                        if (hasTarget) {
+                            if (!stepToward(terrain, f.x, f.y, targetX, targetY, f.rngState)) {
+                                stepRandomLand(terrain, f.x, f.y, f.rngState);
+                            }
+                        } else if (f.faction == Faction::Player && magnet_.active &&
+                                   std::max(std::abs(f.x - magnet_.x), std::abs(f.y - magnet_.y)) > 1) {
+                            stepToward(terrain, f.x, f.y, magnet_.x, magnet_.y, f.rngState);
+                        } else {
+                            stepRandomLand(terrain, f.x, f.y, f.rngState);
+                        }
+                    }
+                }
+                remaining.push_back(f);
+                continue;
+            }
 
             if (f.faction == Faction::Player && f.charging) {
                 const Building* target = findNearestEnemyBuilding(f.x, f.y, true);
@@ -770,17 +980,78 @@ private:
 
         followers_ = std::move(remaining);
 
-        // Remove destroyed buildings
+        // Remove destroyed buildings and defeated followers
+        pruneDestroyedEntities();
+    }
+
+    void pruneDestroyedEntities() {
+        followers_.erase(
+            std::remove_if(followers_.begin(), followers_.end(),
+                           [](const Follower& f) { return f.hp <= 0; }),
+            followers_.end());
         buildings_.erase(
             std::remove_if(buildings_.begin(), buildings_.end(),
                            [](const Building& b) { return b.hp <= 0; }),
             buildings_.end());
     }
 
+    void updateBastionDefenses(Building& b, float dt) noexcept {
+        if (b.type != BuildingType::Castle || b.hp <= 0) return;
+        const Faction targetFaction =
+            (b.faction == Faction::Player) ? Faction::Enemy : Faction::Player;
+
+        if (b.hasArrowTower) {
+            b.arrowTowerTimer += dt;
+            if (b.arrowTowerTimer >= kArrowTowerInterval) {
+                if (Follower* target = findNearestFollowerForFaction(b.x, b.y, targetFaction, kArrowTowerRange)) {
+                    target->hp -= kArrowTowerDamage;
+                    b.arrowTowerTimer -= kArrowTowerInterval;
+                } else {
+                    b.arrowTowerTimer = kArrowTowerInterval;
+                }
+            }
+        }
+
+        if (b.hasCatapult) {
+            b.catapultTimer += dt;
+            if (b.catapultTimer >= kCatapultInterval) {
+                Building* bestTargetBuilding = nullptr;
+                int bestDist = 1'000'000;
+                for (auto& eb : buildings_) {
+                    if (eb.faction != targetFaction || eb.hp <= 0) continue;
+                    const int cheb = std::max(std::abs(eb.x - b.x), std::abs(eb.y - b.y));
+                    if (cheb > kCatapultRange) continue;
+                    const int manhattan = std::abs(eb.x - b.x) + std::abs(eb.y - b.y);
+                    // Prefer castles, otherwise nearest enemy building in range
+                    const int score = manhattan - ((eb.type == BuildingType::Castle) ? 100 : 0);
+                    if (score < bestDist) {
+                        bestDist = score;
+                        bestTargetBuilding = &eb;
+                    }
+                }
+                if (bestTargetBuilding) {
+                    bestTargetBuilding->hp -= kCatapultDamage;
+                    b.catapultTimer -= kCatapultInterval;
+                } else if (Follower* ef = findNearestFollowerForFaction(b.x, b.y, targetFaction, kCatapultRange)) {
+                    ef->hp -= kCatapultDamage;
+                    b.catapultTimer -= kCatapultInterval;
+                } else {
+                    b.catapultTimer = kCatapultInterval;
+                }
+            }
+        }
+    }
+
     void updateBuildingsAndMana(const TerrainMap& terrain, float dt) {
         // Iterate by index because spawning followers does not mutate buildings_,
         // and we do not add buildings inside this loop.
-        for (auto& b : buildings_) {
+        for (std::size_t idx = 0; idx < buildings_.size(); ++idx) {
+            auto& b = buildings_[idx];
+            if (b.hp <= 0) continue;
+
+            // 0. Siege Bastion defenses (Arrow Tower & Catapult).
+            updateBastionDefenses(b, dt);
+
             // 1. Mana generation from praying player followers.
             if (b.faction == Faction::Player) {
                 mana_ = std::min(kMaxMana, mana_ + static_cast<float>(b.population) * manaRateFor(b.type) * dt);
@@ -822,6 +1093,8 @@ private:
                 b.hp = maxHpFor(BuildingType::Castle);
             }
         }
+
+        pruneDestroyedEntities();
     }
 
     Building* mutableBuildingAt(int x, int y) noexcept {

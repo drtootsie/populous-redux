@@ -103,6 +103,22 @@ void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileS
             SDL_Rect gate{px + tileSize / 2 - 4, py + tileSize - 14, 8, 8};
             SDL_SetRenderDrawColor(renderer, 51, 65, 85, 255);
             SDL_RenderFillRect(renderer, &gate);
+            if (b.hasArrowTower) {
+                SDL_Rect spire{px + tileSize / 2 - 3, py + 1, 6, 9};
+                SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+                SDL_RenderFillRect(renderer, &spire);
+                SDL_Rect slit{px + tileSize / 2 - 1, py + 3, 2, 4};
+                SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+                SDL_RenderFillRect(renderer, &slit);
+            }
+            if (b.hasCatapult) {
+                SDL_Rect base{px + tileSize - 15, py + tileSize - 16, 10, 6};
+                SDL_SetRenderDrawColor(renderer, 180, 120, 60, 255);
+                SDL_RenderFillRect(renderer, &base);
+                SDL_Rect arm{px + tileSize - 13, py + tileSize - 22, 3, 7};
+                SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
+                SDL_RenderFillRect(renderer, &arm);
+            }
             break;
         }
         case populous::BuildingType::None:
@@ -127,6 +143,29 @@ void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileS
 void drawFollower(SDL_Renderer* renderer, const populous::Follower& f, int tileSize) {
     const int px = f.x * tileSize + tileSize / 2;
     const int py = f.y * tileSize + tileSize / 2;
+
+    if (f.role == populous::FollowerRole::Knight) {
+        SDL_Rect aura{px - 8, py - 8, 16, 16};
+        SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
+        SDL_RenderDrawRect(renderer, &aura);
+
+        SDL_Rect armor{px - 5, py - 5, 10, 10};
+        SDL_SetRenderDrawColor(renderer, 226, 232, 240, 255);
+        SDL_RenderFillRect(renderer, &armor);
+
+        SDL_Rect plume{px - 2, py - 8, 4, 3};
+        SDL_SetRenderDrawColor(renderer, f.faction == populous::Faction::Enemy ? 239 : 250,
+                               f.faction == populous::Faction::Enemy ? 68 : 204,
+                               f.faction == populous::Faction::Enemy ? 68 : 21, 255);
+        SDL_RenderFillRect(renderer, &plume);
+
+        SDL_Rect shield{px + 2, py - 2, 4, 6};
+        SDL_SetRenderDrawColor(renderer, f.faction == populous::Faction::Enemy ? 185 : 37,
+                               f.faction == populous::Faction::Enemy ? 28 : 99,
+                               f.faction == populous::Faction::Enemy ? 28 : 235, 255);
+        SDL_RenderFillRect(renderer, &shield);
+        return;
+    }
 
     if (f.charging) {
         SDL_Rect rushHalo{px - 7, py - 7, 14, 14};
@@ -221,6 +260,8 @@ int main(int argc, char* argv[]) {
     Uint32 lastSculptTick = 0;
     bool prevRtHeld = false;
     bool prevLtHeld = false;
+    bool lbHeld = false;
+    bool lbChordUsed = false;
 
     while (running) {
         const Uint32 now = SDL_GetTicks();
@@ -264,19 +305,35 @@ int main(int argc, char* argv[]) {
                         settlements.placeMagnet(terrain, cx, cy);
                         break;
                     case SDL_CONTROLLER_BUTTON_B:
-                        settlements.cycleTribeMode();
+                        if (lbHeld) {
+                            settlements.promoteStrongestFollowerToKnight(cx, cy);
+                            lbChordUsed = true;
+                        } else {
+                            settlements.cycleTribeMode();
+                        }
                         break;
                     case SDL_CONTROLLER_BUTTON_X:
-                        settlements.whistleFollowers(cx, cy);
+                        if (lbHeld) {
+                            settlements.upgradeCastleArrowTower(cx, cy);
+                            lbChordUsed = true;
+                        } else {
+                            settlements.whistleFollowers(cx, cy);
+                        }
                         break;
                     case SDL_CONTROLLER_BUTTON_Y:
-                        settlements.chargeNearestEnemyCastle(cx, cy);
+                        if (lbHeld) {
+                            settlements.upgradeCastleCatapult(cx, cy);
+                            lbChordUsed = true;
+                        } else {
+                            settlements.chargeNearestEnemyCastle(cx, cy);
+                        }
                         break;
                     case SDL_CONTROLLER_BUTTON_BACK:
                         simSpeedIndex = (simSpeedIndex + 1) % 4;
                         break;
                     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-                        terrain.setWaterline(terrain.waterline() - 1);
+                        lbHeld = true;
+                        lbChordUsed = false;
                         break;
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
                         terrain.setWaterline(terrain.waterline() + 1);
@@ -291,6 +348,14 @@ int main(int argc, char* argv[]) {
                     default:
                         break;
                 }
+            } else if (e.type == SDL_CONTROLLERBUTTONUP) {
+                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+                    if (lbHeld && !lbChordUsed) {
+                        terrain.setWaterline(terrain.waterline() - 1);
+                    }
+                    lbHeld = false;
+                    lbChordUsed = false;
+                }
             } else if (e.type == SDL_KEYDOWN) {
                 switch (e.key.keysym.sym) {
                     case SDLK_ESCAPE: running = false; break;
@@ -304,6 +369,9 @@ int main(int argc, char* argv[]) {
                     case SDLK_m: settlements.cycleTribeMode(); break;
                     case SDLK_x: settlements.whistleFollowers(cx, cy); break;
                     case SDLK_c: settlements.chargeNearestEnemyCastle(cx, cy); break;
+                    case SDLK_1: settlements.upgradeCastleArrowTower(cx, cy); break;
+                    case SDLK_2: settlements.upgradeCastleCatapult(cx, cy); break;
+                    case SDLK_k: settlements.promoteStrongestFollowerToKnight(cx, cy); break;
                     case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
                     case SDLK_f: terrain.erodeCoast(1); break;
                     case SDLK_p: showPlateaus = !showPlateaus; break;
@@ -362,9 +430,10 @@ int main(int argc, char* argv[]) {
             char title[200];
             std::snprintf(
                 title, sizeof(title),
-                "Populous Redux | Mode:%s | Squad:%d/%d | Enemy:%d | Pop:%d | Mana:%.0f | %dx",
+                "Populous Redux | Mode:%s | Squad:%d/%d | Knights:%d | AT:%d Cat:%d | Enemy:%d | Pop:%d | Mana:%.0f | %dx",
                 populous::SettlementSim::tribeModeName(settlements.tribeMode()),
-                st.whistledFollowers, st.chargingFollowers, st.enemyBuildings,
+                st.whistledFollowers, st.chargingFollowers, st.knights,
+                st.arrowTowers, st.catapults, st.enemyBuildings,
                 st.totalPopulation, st.mana, static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
             SDL_SetWindowTitle(window, title);
         }
