@@ -4,7 +4,7 @@ Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
 
 ## 1. Terrain Engine & Settlements
 - [x] **Fast Tile Heightmap & Waterline:** Instant raise/lower sculpting (`LT`/`RT`), coastal erosion, and flatland plateau detection.
-- [ ] **Auto-Building Huts & Castles:** Followers automatically construct tents on 1x1 flats and upgrade to huts, farms, and stone castles on larger plateaus.
+- [x] **Auto-Building Huts & Castles:** Followers automatically construct tents on 1x1 flats and upgrade to huts, farms, and stone castles on larger plateaus.
 - [ ] **Papal Magnet & Settlement Modes:** Place rally magnet (`A`), set tribe behavior (*Settle*, *Gather*, *Fight*, *Go to Magnet*).
 - [ ] **Dandori Squad Whistle & Charge (*Pikmin 4*):** Quick-whistle nearby followers (`X`) and command an instant rush (`Y`) onto enemy castles.
 - [ ] **Siege Bastion Upgrades (*AoE: Castle Siege*):** Upgrade stone castles with defensive arrow towers and long-range catapults.
