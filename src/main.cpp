@@ -53,42 +53,51 @@ void setTileColor(SDL_Renderer* renderer, int h, int waterline) {
 void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileSize) {
     const int px = b.x * tileSize;
     const int py = b.y * tileSize;
+    const bool isEnemy = (b.faction == populous::Faction::Enemy);
 
     switch (b.type) {
         case populous::BuildingType::Tent: {
             SDL_Rect body{px + 10, py + 14, tileSize - 20, tileSize - 22};
-            SDL_SetRenderDrawColor(renderer, 217, 169, 108, 255);
+            if (isEnemy) {
+                SDL_SetRenderDrawColor(renderer, 185, 68, 68, 255);
+            } else {
+                SDL_SetRenderDrawColor(renderer, 217, 169, 108, 255);
+            }
             SDL_RenderFillRect(renderer, &body);
             SDL_Rect roof{px + 14, py + 8, tileSize - 28, 6};
-            SDL_SetRenderDrawColor(renderer, 245, 210, 155, 255);
+            if (isEnemy) {
+                SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+            } else {
+                SDL_SetRenderDrawColor(renderer, 245, 210, 155, 255);
+            }
             SDL_RenderFillRect(renderer, &roof);
             break;
         }
         case populous::BuildingType::Hut: {
             SDL_Rect body{px + 7, py + 11, tileSize - 14, tileSize - 17};
-            SDL_SetRenderDrawColor(renderer, 168, 102, 56, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 153 : 168, isEnemy ? 45 : 102, isEnemy ? 45 : 56, 255);
             SDL_RenderFillRect(renderer, &body);
             SDL_Rect roof{px + 5, py + 6, tileSize - 10, 7};
-            SDL_SetRenderDrawColor(renderer, 214, 134, 64, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 220 : 214, isEnemy ? 38 : 134, isEnemy ? 38 : 64, 255);
             SDL_RenderFillRect(renderer, &roof);
             break;
         }
         case populous::BuildingType::Farm: {
             SDL_Rect field{px + 3, py + 5, tileSize - 6, tileSize - 10};
-            SDL_SetRenderDrawColor(renderer, 202, 168, 56, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 185 : 202, isEnemy ? 92 : 168, isEnemy ? 56 : 56, 255);
             SDL_RenderFillRect(renderer, &field);
             SDL_Rect barn{px + 8, py + 9, tileSize - 16, tileSize - 18};
-            SDL_SetRenderDrawColor(renderer, 180, 62, 52, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 220 : 180, isEnemy ? 38 : 62, isEnemy ? 38 : 52, 255);
             SDL_RenderFillRect(renderer, &barn);
             break;
         }
         case populous::BuildingType::Castle: {
             SDL_Rect keep{px + 4, py + 6, tileSize - 8, tileSize - 12};
-            SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 127 : 148, isEnemy ? 29 : 163, isEnemy ? 29 : 184, 255);
             SDL_RenderFillRect(renderer, &keep);
             SDL_Rect towerL{px + 3, py + 3, 9, 10};
             SDL_Rect towerR{px + tileSize - 12, py + 3, 9, 10};
-            SDL_SetRenderDrawColor(renderer, 203, 213, 225, 255);
+            SDL_SetRenderDrawColor(renderer, isEnemy ? 220 : 203, isEnemy ? 38 : 213, isEnemy ? 38 : 225, 255);
             SDL_RenderFillRect(renderer, &towerL);
             SDL_RenderFillRect(renderer, &towerR);
             SDL_Rect gate{px + tileSize / 2 - 4, py + tileSize - 14, 8, 8};
@@ -107,19 +116,54 @@ void drawBuilding(SDL_Renderer* renderer, const populous::Building& b, int tileS
     SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
     SDL_RenderFillRect(renderer, &bgBar);
     SDL_Rect fillBar{px + 4, py + tileSize - 5, barW, 3};
-    SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+    if (isEnemy) {
+        SDL_SetRenderDrawColor(renderer, 248, 113, 113, 255);
+    } else {
+        SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+    }
     SDL_RenderFillRect(renderer, &fillBar);
 }
 
 void drawFollower(SDL_Renderer* renderer, const populous::Follower& f, int tileSize) {
     const int px = f.x * tileSize + tileSize / 2;
     const int py = f.y * tileSize + tileSize / 2;
+
+    if (f.charging) {
+        SDL_Rect rushHalo{px - 7, py - 7, 14, 14};
+        SDL_SetRenderDrawColor(renderer, 249, 115, 22, 255);
+        SDL_RenderDrawRect(renderer, &rushHalo);
+    } else if (f.whistled) {
+        SDL_Rect whistleHalo{px - 6, py - 6, 12, 12};
+        SDL_SetRenderDrawColor(renderer, 34, 211, 238, 255);
+        SDL_RenderDrawRect(renderer, &whistleHalo);
+    }
+
     SDL_Rect body{px - 4, py - 4, 8, 8};
     SDL_SetRenderDrawColor(renderer, 240, 249, 255, 255);
     SDL_RenderFillRect(renderer, &body);
     SDL_Rect cloak{px - 3, py - 1, 6, 5};
-    SDL_SetRenderDrawColor(renderer, 37, 99, 235, 255);
+    if (f.faction == populous::Faction::Enemy) {
+        SDL_SetRenderDrawColor(renderer, 220, 38, 38, 255);
+    } else {
+        SDL_SetRenderDrawColor(renderer, 37, 99, 235, 255);
+    }
     SDL_RenderFillRect(renderer, &cloak);
+}
+
+void drawPapalMagnet(SDL_Renderer* renderer, const populous::PapalMagnet& magnet, int tileSize) {
+    if (!magnet.active) return;
+    const int px = magnet.x * tileSize + tileSize / 2;
+    const int py = magnet.y * tileSize + tileSize / 2;
+
+    SDL_Rect ring{magnet.x * tileSize + 4, magnet.y * tileSize + 4, tileSize - 8, tileSize - 8};
+    SDL_SetRenderDrawColor(renderer, 251, 191, 36, 255);
+    SDL_RenderDrawRect(renderer, &ring);
+
+    SDL_Rect vBar{px - 2, py - 10, 4, 20};
+    SDL_Rect hBar{px - 7, py - 4, 14, 4};
+    SDL_SetRenderDrawColor(renderer, 254, 240, 138, 255);
+    SDL_RenderFillRect(renderer, &vBar);
+    SDL_RenderFillRect(renderer, &hBar);
 }
 
 } // namespace
@@ -160,6 +204,7 @@ int main(int argc, char* argv[]) {
 
     populous::SettlementSim settlements;
     settlements.seedInitialFollowers(terrain, 3);
+    settlements.seedEnemyOutpost(terrain);
 
     SDL_GameController* controller = openFirstController();
 
@@ -216,16 +261,19 @@ int main(int argc, char* argv[]) {
                         lastMoveTick = now;
                         break;
                     case SDL_CONTROLLER_BUTTON_A:
-                        settlements.spawnFollower(terrain, cx, cy);
+                        settlements.placeMagnet(terrain, cx, cy);
                         break;
                     case SDL_CONTROLLER_BUTTON_B:
-                        simSpeedIndex = (simSpeedIndex + 1) % 4;
+                        settlements.cycleTribeMode();
                         break;
                     case SDL_CONTROLLER_BUTTON_X:
-                        terrain.erodeCoast(1);
+                        settlements.whistleFollowers(cx, cy);
                         break;
                     case SDL_CONTROLLER_BUTTON_Y:
-                        showPlateaus = !showPlateaus;
+                        settlements.chargeNearestEnemyCastle(cx, cy);
+                        break;
+                    case SDL_CONTROLLER_BUTTON_BACK:
+                        simSpeedIndex = (simSpeedIndex + 1) % 4;
                         break;
                     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
                         terrain.setWaterline(terrain.waterline() - 1);
@@ -238,6 +286,7 @@ int main(int argc, char* argv[]) {
                         terrain.seedDefaultIsland();
                         settlements.reset();
                         settlements.seedInitialFollowers(terrain, 3);
+                        settlements.seedEnemyOutpost(terrain);
                         break;
                     default:
                         break;
@@ -251,7 +300,10 @@ int main(int argc, char* argv[]) {
                     case SDLK_d: case SDLK_RIGHT: if (cx < kCols - 1) ++cx; break;
                     case SDLK_e: terrain.raiseAt(cx, cy); break;
                     case SDLK_q: terrain.lowerAt(cx, cy); break;
-                    case SDLK_SPACE: settlements.spawnFollower(terrain, cx, cy); break;
+                    case SDLK_SPACE: settlements.placeMagnet(terrain, cx, cy); break;
+                    case SDLK_m: settlements.cycleTribeMode(); break;
+                    case SDLK_x: settlements.whistleFollowers(cx, cy); break;
+                    case SDLK_c: settlements.chargeNearestEnemyCastle(cx, cy); break;
                     case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
                     case SDLK_f: terrain.erodeCoast(1); break;
                     case SDLK_p: showPlateaus = !showPlateaus; break;
@@ -262,6 +314,7 @@ int main(int argc, char* argv[]) {
                         terrain.seedDefaultIsland();
                         settlements.reset();
                         settlements.seedInitialFollowers(terrain, 3);
+                        settlements.seedEnemyOutpost(terrain);
                         break;
                     default: break;
                 }
@@ -306,12 +359,13 @@ int main(int argc, char* argv[]) {
         if (now - lastTitleTick >= 250) {
             lastTitleTick = now;
             const auto st = settlements.stats();
-            char title[160];
+            char title[200];
             std::snprintf(
                 title, sizeof(title),
-                "Populous Redux | Pop:%d (T:%d H:%d F:%d C:%d) | Mana:%.0f | Speed:%dx",
-                st.totalPopulation, st.tents, st.huts, st.farms, st.castles,
-                st.mana, static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+                "Populous Redux | Mode:%s | Squad:%d/%d | Enemy:%d | Pop:%d | Mana:%.0f | %dx",
+                populous::SettlementSim::tribeModeName(settlements.tribeMode()),
+                st.whistledFollowers, st.chargingFollowers, st.enemyBuildings,
+                st.totalPopulation, st.mana, static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
             SDL_SetWindowTitle(window, title);
         }
 
@@ -344,6 +398,7 @@ int main(int argc, char* argv[]) {
         for (const auto& b : settlements.buildings()) {
             drawBuilding(renderer, b, kTileSize);
         }
+        drawPapalMagnet(renderer, settlements.magnet(), kTileSize);
         for (const auto& f : settlements.followers()) {
             drawFollower(renderer, f, kTileSize);
         }
