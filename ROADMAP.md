@@ -11,8 +11,8 @@ Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
 - [x] **Knight & Leader Promotion:** Convert your strongest follower into a Paladin/Knight who marches out to burn rival settlements.
 
 ## 2. Mana Economy & Disasters / Miracles
-- [ ] **Mana Pool & Population Scaling:** Followers pray in houses to generate Mana; higher population accelerates miracle cooldowns.
-- [ ] **Earth & Nature Disasters:** Cast *Swamp* (bog traps), *Earthquake* (fractures flatlands), *Flood* (raises sea level), *Whirlwind*.
+- [x] **Mana Pool & Population Scaling:** Followers pray in houses to generate Mana; higher population accelerates miracle cooldowns.
+- [x] **Earth & Nature Disasters:** Cast *Swamp* (bog traps), *Earthquake* (fractures flatlands), *Flood* (raises sea level), *Whirlwind*.
 - [ ] **Fire & Sky Disasters:** Cast *Volcano* (erupts permanent lava peak), *Lightning Storm*, *Meteor Strike*, and *Fire Rain*.
 - [ ] **Blessings & Buffs:** *Fertile Land*, *Shield Aura*, *Convert Wildmen*, and *Speed March*.
 - [ ] **Armageddon End-Game:** Both gods' tribes abandon huts and charge to the center for a final winner-take-all battle.
