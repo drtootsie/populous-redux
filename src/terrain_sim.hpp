@@ -24,7 +24,9 @@ public:
         : width_(std::max(1, width)),
           height_(std::max(1, height)),
           waterline_(std::clamp(waterline, kMinHeight, kMaxHeight - 1)),
-          heights_(static_cast<std::size_t>(width_ * height_), kMinHeight) {}
+          heights_(static_cast<std::size_t>(width_ * height_), kMinHeight),
+          lava_(static_cast<std::size_t>(width_ * height_), 0),
+          fertile_(static_cast<std::size_t>(width_ * height_), 0) {}
 
     int width() const noexcept { return width_; }
     int height() const noexcept { return height_; }
@@ -32,6 +34,13 @@ public:
 
     void setWaterline(int level) noexcept {
         waterline_ = std::clamp(level, kMinHeight, kMaxHeight - 1);
+        for (int y = 0; y < height_; ++y) {
+            for (int x = 0; x < width_; ++x) {
+                if (isWater(x, y)) {
+                    fertile_[index(x, y)] = 0;
+                }
+            }
+        }
     }
 
     bool inBounds(int x, int y) const noexcept {
@@ -52,8 +61,57 @@ public:
         return heightAt(x, y) <= waterline_;
     }
 
+    bool isLava(int x, int y) const noexcept {
+        if (!inBounds(x, y)) return false;
+        return lava_[index(x, y)] != 0;
+    }
+
+    void setLava(int x, int y, bool lava) noexcept {
+        if (!inBounds(x, y)) return;
+        const std::size_t idx = index(x, y);
+        lava_[idx] = lava ? 1 : 0;
+        if (lava) {
+            fertile_[idx] = 0;
+        }
+    }
+
+    bool isFertile(int x, int y) const noexcept {
+        if (!inBounds(x, y) || isWater(x, y) || isLava(x, y)) return false;
+        return fertile_[index(x, y)] != 0;
+    }
+
+    void setFertile(int x, int y, bool fertile) noexcept {
+        if (!inBounds(x, y)) return;
+        const std::size_t idx = index(x, y);
+        if (fertile && !isWater(x, y) && !isLava(x, y)) {
+            fertile_[idx] = 1;
+        } else {
+            fertile_[idx] = 0;
+        }
+    }
+
+    int lavaCount() const noexcept {
+        int count = 0;
+        for (std::uint8_t v : lava_) {
+            if (v != 0) ++count;
+        }
+        return count;
+    }
+
+    int fertileCount() const noexcept {
+        int count = 0;
+        for (int y = 0; y < height_; ++y) {
+            for (int x = 0; x < width_; ++x) {
+                if (isFertile(x, y)) ++count;
+            }
+        }
+        return count;
+    }
+
     void clear(int h = kMinHeight) noexcept {
         std::fill(heights_.begin(), heights_.end(), std::clamp(h, kMinHeight, kMaxHeight));
+        std::fill(lava_.begin(), lava_.end(), 0);
+        std::fill(fertile_.begin(), fertile_.end(), 0);
     }
 
     void seedDefaultIsland() noexcept {
@@ -80,8 +138,9 @@ public:
 
     /// Lowers the tile at (x, y) by 1 (down to kMinHeight) and propagates
     /// Populous-style terrace slope constraints (|delta| <= 1 across 4-neighbors).
+    /// Permanent lava peaks cannot be directly lowered.
     bool lowerAt(int x, int y) {
-        if (!inBounds(x, y)) return false;
+        if (!inBounds(x, y) || isLava(x, y)) return false;
         const int cur = heightAt(x, y);
         if (cur <= kMinHeight) return false;
 
@@ -102,7 +161,7 @@ public:
             for (int y = 0; y < height_; ++y) {
                 for (int x = 0; x < width_; ++x) {
                     const int h = heightAt(x, y);
-                    if (h <= waterline_) continue;
+                    if (h <= waterline_ || isLava(x, y)) continue;
 
                     int waterNeighbors = 0;
                     constexpr int dx[4] = {1, -1, 0, 0};
@@ -252,6 +311,8 @@ private:
     int height_;
     int waterline_;
     std::vector<int> heights_;
+    std::vector<std::uint8_t> lava_;
+    std::vector<std::uint8_t> fertile_;
 };
 
 } // namespace populous

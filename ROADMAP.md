@@ -13,8 +13,8 @@ Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
 ## 2. Mana Economy & Disasters / Miracles
 - [x] **Mana Pool & Population Scaling:** Followers pray in houses to generate Mana; higher population accelerates miracle cooldowns.
 - [x] **Earth & Nature Disasters:** Cast *Swamp* (bog traps), *Earthquake* (fractures flatlands), *Flood* (raises sea level), *Whirlwind*.
-- [ ] **Fire & Sky Disasters:** Cast *Volcano* (erupts permanent lava peak), *Lightning Storm*, *Meteor Strike*, and *Fire Rain*.
-- [ ] **Blessings & Buffs:** *Fertile Land*, *Shield Aura*, *Convert Wildmen*, and *Speed March*.
+- [x] **Fire & Sky Disasters:** Cast *Volcano* (erupts permanent lava peak), *Lightning Storm*, *Meteor Strike*, and *Fire Rain*.
+- [x] **Blessings & Buffs:** *Fertile Land*, *Shield Aura*, *Convert Wildmen*, and *Speed March*.
 - [ ] **Armageddon End-Game:** Both gods' tribes abandon huts and charge to the center for a final winner-take-all battle.
 
 ## 3. Campaign, AI & Achievements

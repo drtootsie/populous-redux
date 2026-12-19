@@ -69,12 +69,16 @@ void testManaPrayerAndPopulationScaling() {
     EXPECT(simLarge.miracleCooldown(populous::MiracleType::Swamp) <
            simSmall.miracleCooldown(populous::MiracleType::Swamp));
 
-    // 4. Miracle selection cycling wraps cleanly across all 4 Earth & Nature disasters.
+    // 4. Miracle selection cycling wraps cleanly across all 12 miracles.
     EXPECT(simSmall.selectedMiracle() == populous::MiracleType::Swamp);
     EXPECT(simSmall.cycleMiracle() == populous::MiracleType::Earthquake);
     EXPECT(simSmall.cycleMiracle() == populous::MiracleType::Flood);
     EXPECT(simSmall.cycleMiracle() == populous::MiracleType::Whirlwind);
-    EXPECT(simSmall.cycleMiracle() == populous::MiracleType::Swamp);
+    EXPECT(simSmall.cycleMiracle() == populous::MiracleType::Volcano);
+    for (int i = 0; i < 8; ++i) {
+        simSmall.cycleMiracle();
+    }
+    EXPECT(simSmall.selectedMiracle() == populous::MiracleType::Swamp);
 }
 
 void testSwampBogTraps() {

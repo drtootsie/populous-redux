@@ -11,7 +11,8 @@ namespace populous {
 
 enum class Faction : std::uint8_t {
     Player = 0,
-    Enemy = 1
+    Enemy = 1,
+    Wild = 2
 };
 
 enum class TribeMode : std::uint8_t {
@@ -48,6 +49,8 @@ struct Building {
     bool hasCatapult = false;
     float arrowTowerTimer = 0.0f;
     float catapultTimer = 0.0f;
+    float shieldTimer = 0.0f;
+    int shieldHp = 0;
 };
 
 enum class FollowerRole : std::uint8_t {
@@ -55,11 +58,25 @@ enum class FollowerRole : std::uint8_t {
     Knight = 1
 };
 
+enum class MiracleCategory : std::uint8_t {
+    EarthNature = 0,
+    FireSky = 1,
+    Blessing = 2
+};
+
 enum class MiracleType : std::uint8_t {
     Swamp = 0,
     Earthquake = 1,
     Flood = 2,
-    Whirlwind = 3
+    Whirlwind = 3,
+    Volcano = 4,
+    LightningStorm = 5,
+    MeteorStrike = 6,
+    FireRain = 7,
+    FertileLand = 8,
+    ShieldAura = 9,
+    ConvertWildmen = 10,
+    SpeedMarch = 11
 };
 
 struct SwampTrap {
@@ -79,6 +96,50 @@ struct Whirlwind {
     std::uint32_t rngState = 1;
 };
 
+struct VolcanoEruption {
+    std::uint32_t id = 0;
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 3.0f;
+    float pulseTimer = 0.0f;
+};
+
+struct LightningStorm {
+    std::uint32_t id = 0;
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 4.0f;
+    float strikeTimer = 0.0f;
+    std::uint32_t rngState = 1;
+};
+
+struct LightningFlash {
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 0.25f;
+};
+
+struct MeteorImpact {
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 1.2f;
+};
+
+struct FireRainStorm {
+    std::uint32_t id = 0;
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 5.0f;
+    float pulseTimer = 0.0f;
+    std::uint32_t rngState = 1;
+};
+
+struct FireDrop {
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 0.35f;
+};
+
 struct Follower {
     std::uint32_t id = 0;
     int x = 0;
@@ -91,6 +152,9 @@ struct Follower {
     bool charging = false;
     float moveTimer = 0.0f;
     float actionTimer = 0.0f;
+    float shieldTimer = 0.0f;
+    int shieldHp = 0;
+    float speedTimer = 0.0f;
     std::uint32_t rngState = 1;
 };
 
@@ -109,11 +173,18 @@ struct SettlementStats {
     int chargingFollowers = 0;
     int enemyBuildings = 0;
     int enemyFollowers = 0;
+    int wildFollowers = 0;
+    int shieldedFollowers = 0;
+    int shieldedBuildings = 0;
+    int speedBuffedFollowers = 0;
     float mana = 0.0f;
     float manaPerSecond = 0.0f;
     float cooldownMultiplier = 1.0f;
     int activeSwamps = 0;
     int activeWhirlwinds = 0;
+    int activeVolcanoes = 0;
+    int activeLightningStorms = 0;
+    int activeFireRains = 0;
 };
 
 class SettlementSim {
@@ -134,16 +205,32 @@ public:
     static constexpr int kKnightHp = 12;
     static constexpr int kKnightStrength = 4;
 
-    static constexpr int kMiracleCount = 4;
+    static constexpr int kMiracleCount = 12;
     static constexpr float kSwampManaCost = 60.0f;
     static constexpr float kEarthquakeManaCost = 90.0f;
     static constexpr float kFloodManaCost = 120.0f;
     static constexpr float kWhirlwindManaCost = 100.0f;
+    static constexpr float kVolcanoManaCost = 150.0f;
+    static constexpr float kLightningStormManaCost = 110.0f;
+    static constexpr float kMeteorStrikeManaCost = 140.0f;
+    static constexpr float kFireRainManaCost = 130.0f;
+    static constexpr float kFertileLandManaCost = 50.0f;
+    static constexpr float kShieldAuraManaCost = 70.0f;
+    static constexpr float kConvertWildmenManaCost = 65.0f;
+    static constexpr float kSpeedMarchManaCost = 55.0f;
 
     static constexpr float kSwampBaseCooldown = 8.0f;
     static constexpr float kEarthquakeBaseCooldown = 12.0f;
     static constexpr float kFloodBaseCooldown = 18.0f;
     static constexpr float kWhirlwindBaseCooldown = 14.0f;
+    static constexpr float kVolcanoBaseCooldown = 20.0f;
+    static constexpr float kLightningStormBaseCooldown = 12.0f;
+    static constexpr float kMeteorStrikeBaseCooldown = 16.0f;
+    static constexpr float kFireRainBaseCooldown = 15.0f;
+    static constexpr float kFertileLandBaseCooldown = 8.0f;
+    static constexpr float kShieldAuraBaseCooldown = 10.0f;
+    static constexpr float kConvertWildmenBaseCooldown = 10.0f;
+    static constexpr float kSpeedMarchBaseCooldown = 9.0f;
 
     static constexpr float kCooldownPopScale = 0.05f;
     static constexpr float kMaxCooldownMultiplier = 4.0f;
@@ -161,6 +248,49 @@ public:
     static constexpr float kWhirlwindPulseInterval = 0.40f;
     static constexpr int kWhirlwindBuildingDamage = 4;
     static constexpr int kWhirlwindFollowerDamage = 2;
+
+    static constexpr int kVolcanoRadius = 2;
+    static constexpr int kVolcanoBuildingDamage = 18;
+    static constexpr int kVolcanoFollowerDamage = 4;
+    static constexpr float kVolcanoEruptionDuration = 3.0f;
+    static constexpr float kVolcanoPulseInterval = 0.75f;
+    static constexpr int kVolcanoPulseBuildingDamage = 3;
+    static constexpr int kVolcanoPulseFollowerDamage = 2;
+
+    static constexpr float kLightningStormDuration = 4.0f;
+    static constexpr float kLightningStormInterval = 0.45f;
+    static constexpr int kLightningStormRadius = 3;
+    static constexpr int kLightningBuildingDamage = 8;
+    static constexpr int kLightningFollowerDamage = 5;
+
+    static constexpr int kMeteorRadius = 2;
+    static constexpr int kMeteorBuildingDamage = 24;
+    static constexpr int kMeteorFollowerDamage = 6;
+    static constexpr float kMeteorEffectDuration = 1.2f;
+
+    static constexpr float kFireRainDuration = 5.0f;
+    static constexpr float kFireRainPulseInterval = 0.50f;
+    static constexpr int kFireRainRadius = 3;
+    static constexpr int kFireRainDropsPerPulse = 3;
+    static constexpr int kFireRainSplashRadius = 1;
+    static constexpr int kFireRainBuildingDamage = 5;
+    static constexpr int kFireRainFollowerDamage = 3;
+
+    static constexpr int kFertileRadius = 2;
+    static constexpr float kFertileGrowthMultiplier = 2.0f;
+    static constexpr float kFertileManaMultiplier = 1.5f;
+
+    static constexpr int kShieldAuraRadius = 3;
+    static constexpr float kShieldAuraDuration = 12.0f;
+    static constexpr int kFollowerShieldHp = 6;
+    static constexpr int kBuildingShieldHp = 20;
+
+    static constexpr int kConvertWildmenRadius = 4;
+    static constexpr int kConvertEnemyVillagerRadius = 2;
+
+    static constexpr int kSpeedMarchRadius = 6;
+    static constexpr float kSpeedMarchDuration = 12.0f;
+    static constexpr float kSpeedMarchMultiplier = 2.0f;
 
     static constexpr int capacityFor(BuildingType type) noexcept {
         switch (type) {
@@ -239,6 +369,14 @@ public:
             case MiracleType::Earthquake: return kEarthquakeManaCost;
             case MiracleType::Flood: return kFloodManaCost;
             case MiracleType::Whirlwind: return kWhirlwindManaCost;
+            case MiracleType::Volcano: return kVolcanoManaCost;
+            case MiracleType::LightningStorm: return kLightningStormManaCost;
+            case MiracleType::MeteorStrike: return kMeteorStrikeManaCost;
+            case MiracleType::FireRain: return kFireRainManaCost;
+            case MiracleType::FertileLand: return kFertileLandManaCost;
+            case MiracleType::ShieldAura: return kShieldAuraManaCost;
+            case MiracleType::ConvertWildmen: return kConvertWildmenManaCost;
+            case MiracleType::SpeedMarch: return kSpeedMarchManaCost;
         }
         return 0.0f;
     }
@@ -249,6 +387,14 @@ public:
             case MiracleType::Earthquake: return kEarthquakeBaseCooldown;
             case MiracleType::Flood: return kFloodBaseCooldown;
             case MiracleType::Whirlwind: return kWhirlwindBaseCooldown;
+            case MiracleType::Volcano: return kVolcanoBaseCooldown;
+            case MiracleType::LightningStorm: return kLightningStormBaseCooldown;
+            case MiracleType::MeteorStrike: return kMeteorStrikeBaseCooldown;
+            case MiracleType::FireRain: return kFireRainBaseCooldown;
+            case MiracleType::FertileLand: return kFertileLandBaseCooldown;
+            case MiracleType::ShieldAura: return kShieldAuraBaseCooldown;
+            case MiracleType::ConvertWildmen: return kConvertWildmenBaseCooldown;
+            case MiracleType::SpeedMarch: return kSpeedMarchBaseCooldown;
         }
         return 0.0f;
     }
@@ -259,8 +405,37 @@ public:
             case MiracleType::Earthquake: return "Earthquake";
             case MiracleType::Flood: return "Flood";
             case MiracleType::Whirlwind: return "Whirlwind";
+            case MiracleType::Volcano: return "Volcano";
+            case MiracleType::LightningStorm: return "LightningStorm";
+            case MiracleType::MeteorStrike: return "MeteorStrike";
+            case MiracleType::FireRain: return "FireRain";
+            case MiracleType::FertileLand: return "FertileLand";
+            case MiracleType::ShieldAura: return "ShieldAura";
+            case MiracleType::ConvertWildmen: return "ConvertWildmen";
+            case MiracleType::SpeedMarch: return "SpeedMarch";
         }
         return "Swamp";
+    }
+
+    static constexpr MiracleCategory miracleCategory(MiracleType miracle) noexcept {
+        switch (miracle) {
+            case MiracleType::Swamp:
+            case MiracleType::Earthquake:
+            case MiracleType::Flood:
+            case MiracleType::Whirlwind:
+                return MiracleCategory::EarthNature;
+            case MiracleType::Volcano:
+            case MiracleType::LightningStorm:
+            case MiracleType::MeteorStrike:
+            case MiracleType::FireRain:
+                return MiracleCategory::FireSky;
+            case MiracleType::FertileLand:
+            case MiracleType::ShieldAura:
+            case MiracleType::ConvertWildmen:
+            case MiracleType::SpeedMarch:
+                return MiracleCategory::Blessing;
+        }
+        return MiracleCategory::EarthNature;
     }
 
     void reset() {
@@ -268,6 +443,12 @@ public:
         followers_.clear();
         swamps_.clear();
         whirlwinds_.clear();
+        volcanoes_.clear();
+        lightningStorms_.clear();
+        lightningFlashes_.clear();
+        meteorImpacts_.clear();
+        fireRains_.clear();
+        fireDrops_.clear();
         magnet_ = PapalMagnet{};
         tribeMode_ = TribeMode::Settle;
         selectedMiracle_ = MiracleType::Swamp;
@@ -295,7 +476,7 @@ public:
     }
 
     bool canPlaceBuildingAt(const TerrainMap& terrain, int x, int y) const noexcept {
-        if (!terrain.inBounds(x, y) || terrain.isWater(x, y)) return false;
+        if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
         if (swampAt(x, y) != nullptr) return false;
         for (const auto& b : buildings_) {
             const int dx = std::abs(b.x - x);
@@ -308,7 +489,7 @@ public:
     }
 
     bool spawnFollower(const TerrainMap& terrain, int x, int y, Faction faction = Faction::Player) {
-        if (!terrain.inBounds(x, y) || terrain.isWater(x, y)) return false;
+        if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
         if (static_cast<int>(followers_.size()) >= kMaxWanderingFollowers) return false;
 
         Follower f;
@@ -350,7 +531,7 @@ public:
 
     /// Places or moves the Papal Magnet on a valid land tile.
     bool placeMagnet(const TerrainMap& terrain, int x, int y) noexcept {
-        if (!terrain.inBounds(x, y) || terrain.isWater(x, y)) return false;
+        if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
         magnet_.active = true;
         magnet_.x = x;
         magnet_.y = y;
@@ -389,6 +570,12 @@ public:
         return selectedMiracle_;
     }
 
+    MiracleType cycleMiracleBackward() noexcept {
+        const int prev = (static_cast<int>(selectedMiracle_) + kMiracleCount - 1) % kMiracleCount;
+        selectedMiracle_ = static_cast<MiracleType>(prev);
+        return selectedMiracle_;
+    }
+
     MiracleType selectedMiracle() const noexcept { return selectedMiracle_; }
 
     float miracleCooldown(MiracleType miracle) const noexcept {
@@ -424,6 +611,17 @@ public:
         return rate;
     }
 
+    float manaPerSecond(const TerrainMap& terrain) const noexcept {
+        float rate = 0.0f;
+        for (const auto& b : buildings_) {
+            if (b.faction == Faction::Player && b.hp > 0) {
+                const float mult = terrain.isFertile(b.x, b.y) ? kFertileManaMultiplier : 1.0f;
+                rate += static_cast<float>(b.population) * manaRateFor(b.type) * mult;
+            }
+        }
+        return rate;
+    }
+
     float cooldownMultiplier() const noexcept {
         const int pop = totalPlayerPopulation();
         return std::min(kMaxCooldownMultiplier,
@@ -441,20 +639,26 @@ public:
 
     const std::vector<SwampTrap>& swamps() const noexcept { return swamps_; }
     const std::vector<Whirlwind>& whirlwinds() const noexcept { return whirlwinds_; }
+    const std::vector<VolcanoEruption>& volcanoes() const noexcept { return volcanoes_; }
+    const std::vector<LightningStorm>& lightningStorms() const noexcept { return lightningStorms_; }
+    const std::vector<LightningFlash>& lightningFlashes() const noexcept { return lightningFlashes_; }
+    const std::vector<MeteorImpact>& meteorImpacts() const noexcept { return meteorImpacts_; }
+    const std::vector<FireRainStorm>& fireRains() const noexcept { return fireRains_; }
+    const std::vector<FireDrop>& fireDrops() const noexcept { return fireDrops_; }
 
-    /// Casts an Earth & Nature disaster at (x, y), deducting Mana and starting
+    /// Casts a Disaster or Blessing miracle at (x, y), deducting Mana and starting
     /// its population-scaled cooldown.
     bool castMiracle(MiracleType miracle, TerrainMap& terrain, int x, int y) {
         if (!isMiracleReady(miracle)) return false;
 
         switch (miracle) {
             case MiracleType::Swamp: {
-                if (!terrain.inBounds(x, y) || terrain.isWater(x, y)) return false;
+                if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
                 for (int dy = -kSwampRadius; dy <= kSwampRadius; ++dy) {
                     for (int dx = -kSwampRadius; dx <= kSwampRadius; ++dx) {
                         const int tx = x + dx;
                         const int ty = y + dy;
-                        if (!terrain.inBounds(tx, ty) || terrain.isWater(tx, ty)) continue;
+                        if (!terrain.inBounds(tx, ty) || terrain.isWater(tx, ty) || terrain.isLava(tx, ty)) continue;
                         if (SwampTrap* existing = mutableSwampAt(tx, ty)) {
                             existing->remainingDuration = kSwampDuration;
                             existing->charges = kSwampCharges;
@@ -514,16 +718,7 @@ public:
                         }
                     }
                 }
-                for (auto& b : buildings_) {
-                    if (std::max(std::abs(b.x - x), std::abs(b.y - y)) <= kEarthquakeRadius) {
-                        b.hp -= kEarthquakeBuildingDamage;
-                    }
-                }
-                for (auto& f : followers_) {
-                    if (std::max(std::abs(f.x - x), std::abs(f.y - y)) <= kEarthquakeRadius) {
-                        f.hp -= kEarthquakeFollowerDamage;
-                    }
-                }
+                damageArea(x, y, kEarthquakeRadius, kEarthquakeBuildingDamage, kEarthquakeFollowerDamage);
                 reconcileTerrainChanges(terrain);
                 pruneDestroyedEntities();
                 break;
@@ -543,10 +738,135 @@ public:
                 w.remainingDuration = kWhirlwindDuration;
                 w.moveTimer = 0.0f;
                 w.pulseTimer = kWhirlwindPulseInterval; // Pulse immediately on first step
-                rngSeed_ = rngSeed_ * 1664525u + 1013904223u;
-                w.rngState = rngSeed_ ^ (w.id * 2654435761u);
-                if (w.rngState == 0) w.rngState = 1;
+                w.rngState = deriveSeed(w.id);
                 whirlwinds_.push_back(w);
+                break;
+            }
+            case MiracleType::Volcano: {
+                if (!terrain.inBounds(x, y)) return false;
+                while (terrain.heightAt(x, y) < TerrainMap::kMaxHeight) {
+                    if (!terrain.raiseAt(x, y)) break;
+                }
+                terrain.setLava(x, y, true);
+                clearSwampAt(x, y);
+                damageArea(x, y, kVolcanoRadius, kVolcanoBuildingDamage, kVolcanoFollowerDamage);
+                VolcanoEruption v;
+                v.id = nextId_++;
+                v.x = x;
+                v.y = y;
+                v.remainingDuration = kVolcanoEruptionDuration;
+                v.pulseTimer = 0.0f;
+                volcanoes_.push_back(v);
+                reconcileTerrainChanges(terrain);
+                pruneDestroyedEntities();
+                break;
+            }
+            case MiracleType::LightningStorm: {
+                if (!terrain.inBounds(x, y)) return false;
+                LightningStorm storm;
+                storm.id = nextId_++;
+                storm.x = x;
+                storm.y = y;
+                storm.remainingDuration = kLightningStormDuration;
+                storm.strikeTimer = 0.0f;
+                storm.rngState = deriveSeed(storm.id);
+                triggerLightningBolt(terrain, storm);
+                lightningStorms_.push_back(storm);
+                pruneDestroyedEntities();
+                break;
+            }
+            case MiracleType::MeteorStrike: {
+                if (!terrain.inBounds(x, y)) return false;
+                if (terrain.heightAt(x, y) > TerrainMap::kMinHeight) {
+                    terrain.lowerAt(x, y);
+                }
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int tx = x + dx;
+                        const int ty = y + dy;
+                        if (!terrain.inBounds(tx, ty)) continue;
+                        terrain.setFertile(tx, ty, false);
+                        clearSwampAt(tx, ty);
+                    }
+                }
+                damageArea(x, y, kMeteorRadius, kMeteorBuildingDamage, kMeteorFollowerDamage);
+                meteorImpacts_.push_back(MeteorImpact{x, y, kMeteorEffectDuration});
+                reconcileTerrainChanges(terrain);
+                pruneDestroyedEntities();
+                break;
+            }
+            case MiracleType::FireRain: {
+                if (!terrain.inBounds(x, y)) return false;
+                FireRainStorm rain;
+                rain.id = nextId_++;
+                rain.x = x;
+                rain.y = y;
+                rain.remainingDuration = kFireRainDuration;
+                rain.pulseTimer = 0.0f;
+                rain.rngState = deriveSeed(rain.id);
+                triggerFireRainPulse(terrain, rain);
+                fireRains_.push_back(rain);
+                pruneDestroyedEntities();
+                break;
+            }
+            case MiracleType::FertileLand: {
+                if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
+                for (int dy = -kFertileRadius; dy <= kFertileRadius; ++dy) {
+                    for (int dx = -kFertileRadius; dx <= kFertileRadius; ++dx) {
+                        const int tx = x + dx;
+                        const int ty = y + dy;
+                        if (!terrain.inBounds(tx, ty) || terrain.isWater(tx, ty) || terrain.isLava(tx, ty)) continue;
+                        terrain.setFertile(tx, ty, true);
+                        clearSwampAt(tx, ty);
+                    }
+                }
+                break;
+            }
+            case MiracleType::ShieldAura: {
+                if (!terrain.inBounds(x, y)) return false;
+                for (auto& f : followers_) {
+                    if (f.faction != Faction::Player || f.hp <= 0) continue;
+                    if (std::max(std::abs(f.x - x), std::abs(f.y - y)) <= kShieldAuraRadius) {
+                        f.shieldTimer = kShieldAuraDuration;
+                        f.shieldHp = std::max(f.shieldHp, kFollowerShieldHp);
+                    }
+                }
+                for (auto& b : buildings_) {
+                    if (b.faction != Faction::Player || b.hp <= 0) continue;
+                    if (std::max(std::abs(b.x - x), std::abs(b.y - y)) <= kShieldAuraRadius) {
+                        b.shieldTimer = kShieldAuraDuration;
+                        b.shieldHp = std::max(b.shieldHp, kBuildingShieldHp);
+                    }
+                }
+                break;
+            }
+            case MiracleType::ConvertWildmen: {
+                if (!terrain.inBounds(x, y)) return false;
+                for (auto& f : followers_) {
+                    if (f.hp <= 0) continue;
+                    const int dist = std::max(std::abs(f.x - x), std::abs(f.y - y));
+                    if (f.faction == Faction::Wild && dist <= kConvertWildmenRadius) {
+                        f.faction = Faction::Player;
+                        f.whistled = false;
+                        f.charging = false;
+                    } else if (f.faction == Faction::Enemy &&
+                               f.role == FollowerRole::Villager &&
+                               dist <= kConvertEnemyVillagerRadius) {
+                        f.faction = Faction::Player;
+                        f.whistled = false;
+                        f.charging = false;
+                    }
+                }
+                break;
+            }
+            case MiracleType::SpeedMarch: {
+                if (!terrain.inBounds(x, y)) return false;
+                for (auto& f : followers_) {
+                    if (f.faction != Faction::Player || f.hp <= 0) continue;
+                    if (std::max(std::abs(f.x - x), std::abs(f.y - y)) <= kSpeedMarchRadius) {
+                        f.speedTimer = kSpeedMarchDuration;
+                    }
+                }
                 break;
             }
         }
@@ -760,6 +1080,30 @@ public:
         }
     }
 
+    /// Seeds neutral Wildmen across northern/southern flanks of the island.
+    void seedInitialWildmen(const TerrainMap& terrain, int count = 4) {
+        const int anchors[2][2] = {
+            {terrain.width() / 2, std::max(1, terrain.height() / 4)},
+            {terrain.width() / 2, std::min(terrain.height() - 2, (terrain.height() * 3) / 4)}
+        };
+        int spawned = 0;
+        for (int pass = 0; pass < 2 && spawned < count; ++pass) {
+            const int ax = anchors[pass][0];
+            const int ay = anchors[pass][1];
+            const int target = (pass == 0) ? (count + 1) / 2 : count;
+            for (int r = 0; r < std::max(terrain.width(), terrain.height()) && spawned < target; ++r) {
+                for (int dy = -r; dy <= r && spawned < target; ++dy) {
+                    for (int dx = -r; dx <= r && spawned < target; ++dx) {
+                        if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                        if (spawnFollower(terrain, ax + dx, ay + dy, Faction::Wild)) {
+                            ++spawned;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     const Building* buildingAt(int x, int y) const noexcept {
         for (const auto& b : buildings_) {
             if (b.x == x && b.y == y) return &b;
@@ -780,8 +1124,12 @@ public:
                 if (f.whistled) ++s.whistledFollowers;
                 if (f.charging) ++s.chargingFollowers;
                 if (f.role == FollowerRole::Knight) ++s.knights;
-            } else {
+                if (f.shieldTimer > 0.0f && f.shieldHp > 0) ++s.shieldedFollowers;
+                if (f.speedTimer > 0.0f) ++s.speedBuffedFollowers;
+            } else if (f.faction == Faction::Enemy) {
                 ++s.enemyFollowers;
+            } else {
+                ++s.wildFollowers;
             }
         }
         for (const auto& b : buildings_) {
@@ -792,6 +1140,7 @@ public:
             s.housedPopulation += b.population;
             if (b.hasArrowTower) ++s.arrowTowers;
             if (b.hasCatapult) ++s.catapults;
+            if (b.shieldTimer > 0.0f && b.shieldHp > 0) ++s.shieldedBuildings;
             switch (b.type) {
                 case BuildingType::Tent: ++s.tents; break;
                 case BuildingType::Hut: ++s.huts; break;
@@ -805,6 +1154,9 @@ public:
         s.cooldownMultiplier = cooldownMultiplier();
         s.activeSwamps = static_cast<int>(swamps_.size());
         s.activeWhirlwinds = static_cast<int>(whirlwinds_.size());
+        s.activeVolcanoes = static_cast<int>(volcanoes_.size());
+        s.activeLightningStorms = static_cast<int>(lightningStorms_.size());
+        s.activeFireRains = static_cast<int>(fireRains_.size());
         return s;
     }
 
@@ -831,6 +1183,62 @@ private:
         return state;
     }
 
+    std::uint32_t deriveSeed(std::uint32_t id) noexcept {
+        rngSeed_ = rngSeed_ * 1664525u + 1013904223u;
+        std::uint32_t s = rngSeed_ ^ (id * 2654435761u);
+        return (s == 0) ? 1u : s;
+    }
+
+    static void applyFollowerDamage(Follower& f, int amount) noexcept {
+        if (amount <= 0 || f.hp <= 0) return;
+        if (f.shieldTimer > 0.0f && f.shieldHp > 0) {
+            const int absorbed = std::min(f.shieldHp, amount);
+            f.shieldHp -= absorbed;
+            amount -= absorbed;
+            if (f.shieldHp <= 0) {
+                f.shieldHp = 0;
+                f.shieldTimer = 0.0f;
+            }
+        }
+        f.hp -= amount;
+    }
+
+    static void applyBuildingDamage(Building& b, int amount) noexcept {
+        if (amount <= 0 || b.hp <= 0) return;
+        if (b.shieldTimer > 0.0f && b.shieldHp > 0) {
+            const int absorbed = std::min(b.shieldHp, amount);
+            b.shieldHp -= absorbed;
+            amount -= absorbed;
+            if (b.shieldHp <= 0) {
+                b.shieldHp = 0;
+                b.shieldTimer = 0.0f;
+            }
+        }
+        b.hp -= amount;
+    }
+
+    void damageArea(int cx, int cy, int radius, int buildingDamage, int followerDamage) noexcept {
+        for (auto& b : buildings_) {
+            if (b.hp <= 0) continue;
+            if (std::max(std::abs(b.x - cx), std::abs(b.y - cy)) <= radius) {
+                applyBuildingDamage(b, buildingDamage);
+            }
+        }
+        for (auto& f : followers_) {
+            if (f.hp <= 0) continue;
+            if (std::max(std::abs(f.x - cx), std::abs(f.y - cy)) <= radius) {
+                applyFollowerDamage(f, followerDamage);
+            }
+        }
+    }
+
+    void clearSwampAt(int x, int y) {
+        swamps_.erase(
+            std::remove_if(swamps_.begin(), swamps_.end(),
+                           [x, y](const SwampTrap& s) { return s.x == x && s.y == y; }),
+            swamps_.end());
+    }
+
     static bool stepRandomLand(const TerrainMap& terrain, int& fx, int& fy, std::uint32_t& rng) noexcept {
         constexpr int kDx[4] = {1, -1, 0, 0};
         constexpr int kDy[4] = {0, 0, 1, -1};
@@ -839,7 +1247,7 @@ private:
         for (int dir = 0; dir < 4; ++dir) {
             const int nx = fx + kDx[dir];
             const int ny = fy + kDy[dir];
-            if (terrain.inBounds(nx, ny) && !terrain.isWater(nx, ny)) {
+            if (terrain.inBounds(nx, ny) && !terrain.isWater(nx, ny) && !terrain.isLava(nx, ny)) {
                 candidates[count++] = dir;
             }
         }
@@ -864,7 +1272,7 @@ private:
         for (int dir = 0; dir < 4; ++dir) {
             const int nx = fx + kDx[dir];
             const int ny = fy + kDy[dir];
-            if (!terrain.inBounds(nx, ny) || terrain.isWater(nx, ny)) continue;
+            if (!terrain.inBounds(nx, ny) || terrain.isWater(nx, ny) || terrain.isLava(nx, ny)) continue;
             const int d = std::abs(nx - tx) + std::abs(ny - ty);
             if (d < bestDist) {
                 bestDist = d;
@@ -954,7 +1362,7 @@ private:
         for (auto& ef : followers_) {
             if (ef.faction != targetFaction || ef.hp <= 0) continue;
             if (std::max(std::abs(ef.x - x), std::abs(ef.y - y)) <= 1) {
-                ef.hp -= damage;
+                applyFollowerDamage(ef, damage);
                 return true;
             }
         }
@@ -962,7 +1370,7 @@ private:
         for (auto& eb : buildings_) {
             if (eb.faction != targetFaction || eb.hp <= 0) continue;
             if (std::max(std::abs(eb.x - x), std::abs(eb.y - y)) <= 1) {
-                eb.hp -= damage;
+                applyBuildingDamage(eb, damage);
                 return true;
             }
         }
@@ -970,14 +1378,17 @@ private:
     }
 
     void reconcileTerrainChanges(const TerrainMap& terrain) {
-        if (magnet_.active && (!terrain.inBounds(magnet_.x, magnet_.y) || terrain.isWater(magnet_.x, magnet_.y))) {
+        if (magnet_.active &&
+            (!terrain.inBounds(magnet_.x, magnet_.y) ||
+             terrain.isWater(magnet_.x, magnet_.y) ||
+             terrain.isLava(magnet_.x, magnet_.y))) {
             magnet_.active = false;
         }
 
-        // Remove buildings submerged by water or higher waterline; downgrade if plateau shrinks.
+        // Remove buildings submerged by water, buried by lava, or destroyed; downgrade if plateau shrinks.
         for (auto it = buildings_.begin(); it != buildings_.end();) {
             const int support = plateauSupportAt(terrain, it->x, it->y);
-            if (support == 0 || it->hp <= 0) {
+            if (support == 0 || terrain.isLava(it->x, it->y) || it->hp <= 0) {
                 it = buildings_.erase(it);
                 continue;
             }
@@ -994,20 +1405,22 @@ private:
             ++it;
         }
 
-        // Remove wandering followers stranded on water tiles or defeated.
+        // Remove wandering followers stranded on water/lava tiles or defeated.
         followers_.erase(
             std::remove_if(followers_.begin(), followers_.end(),
                            [&terrain](const Follower& f) {
-                               return f.hp <= 0 || !terrain.inBounds(f.x, f.y) || terrain.isWater(f.x, f.y);
+                               return f.hp <= 0 || !terrain.inBounds(f.x, f.y) ||
+                                      terrain.isWater(f.x, f.y) || terrain.isLava(f.x, f.y);
                            }),
             followers_.end());
 
-        // Remove swamp traps submerged by water or depleted.
+        // Remove swamp traps submerged by water, buried by lava, or depleted.
         swamps_.erase(
             std::remove_if(swamps_.begin(), swamps_.end(),
                            [&terrain](const SwampTrap& s) {
                                return s.charges <= 0 || s.remainingDuration <= 0.0f ||
-                                      !terrain.inBounds(s.x, s.y) || terrain.isWater(s.x, s.y);
+                                      !terrain.inBounds(s.x, s.y) ||
+                                      terrain.isWater(s.x, s.y) || terrain.isLava(s.x, s.y);
                            }),
             swamps_.end());
     }
@@ -1033,7 +1446,7 @@ private:
         for (auto& b : buildings_) {
             if (b.hp <= 0) continue;
             if (std::max(std::abs(b.x - w.x), std::abs(b.y - w.y)) <= 1) {
-                b.hp -= kWhirlwindBuildingDamage;
+                applyBuildingDamage(b, kWhirlwindBuildingDamage);
             }
         }
 
@@ -1042,16 +1455,62 @@ private:
         for (auto& f : followers_) {
             if (f.hp <= 0) continue;
             if (std::max(std::abs(f.x - w.x), std::abs(f.y - w.y)) <= 1) {
-                f.hp -= kWhirlwindFollowerDamage;
+                applyFollowerDamage(f, kWhirlwindFollowerDamage);
                 if (f.hp > 0) {
                     const int dir = static_cast<int>(nextRand(w.rngState) % 4u);
                     f.x = std::clamp(f.x + kDx[dir], 0, terrain.width() - 1);
                     f.y = std::clamp(f.y + kDy[dir], 0, terrain.height() - 1);
-                    if (terrain.isWater(f.x, f.y)) {
+                    if (terrain.isWater(f.x, f.y) || terrain.isLava(f.x, f.y)) {
                         f.hp = 0;
                     }
                 }
             }
+        }
+    }
+
+    void triggerLightningBolt(const TerrainMap& terrain, LightningStorm& storm) {
+        std::vector<std::pair<int, int>> enemyTargets;
+        for (const auto& f : followers_) {
+            if (f.faction != Faction::Enemy || f.hp <= 0) continue;
+            if (std::max(std::abs(f.x - storm.x), std::abs(f.y - storm.y)) <= kLightningStormRadius) {
+                enemyTargets.emplace_back(f.x, f.y);
+            }
+        }
+        for (const auto& b : buildings_) {
+            if (b.faction != Faction::Enemy || b.hp <= 0) continue;
+            if (std::max(std::abs(b.x - storm.x), std::abs(b.y - storm.y)) <= kLightningStormRadius) {
+                enemyTargets.emplace_back(b.x, b.y);
+            }
+        }
+
+        int tx = storm.x;
+        int ty = storm.y;
+        if (!enemyTargets.empty()) {
+            const auto idx = nextRand(storm.rngState) % static_cast<std::uint32_t>(enemyTargets.size());
+            tx = enemyTargets[idx].first;
+            ty = enemyTargets[idx].second;
+        } else {
+            const int span = kLightningStormRadius * 2 + 1;
+            const int ox = static_cast<int>(nextRand(storm.rngState) % static_cast<std::uint32_t>(span)) - kLightningStormRadius;
+            const int oy = static_cast<int>(nextRand(storm.rngState) % static_cast<std::uint32_t>(span)) - kLightningStormRadius;
+            tx = std::clamp(storm.x + ox, 0, terrain.width() - 1);
+            ty = std::clamp(storm.y + oy, 0, terrain.height() - 1);
+        }
+
+        lightningFlashes_.push_back(LightningFlash{tx, ty, 0.25f});
+        damageArea(tx, ty, 0, kLightningBuildingDamage, kLightningFollowerDamage);
+    }
+
+    void triggerFireRainPulse(const TerrainMap& terrain, FireRainStorm& rain) {
+        const int span = kFireRainRadius * 2 + 1;
+        for (int drop = 0; drop < kFireRainDropsPerPulse; ++drop) {
+            const int ox = static_cast<int>(nextRand(rain.rngState) % static_cast<std::uint32_t>(span)) - kFireRainRadius;
+            const int oy = static_cast<int>(nextRand(rain.rngState) % static_cast<std::uint32_t>(span)) - kFireRainRadius;
+            const int tx = std::clamp(rain.x + ox, 0, terrain.width() - 1);
+            const int ty = std::clamp(rain.y + oy, 0, terrain.height() - 1);
+            fireDrops_.push_back(FireDrop{tx, ty, 0.35f});
+            clearSwampAt(tx, ty);
+            damageArea(tx, ty, kFireRainSplashRadius, kFireRainBuildingDamage, kFireRainFollowerDamage);
         }
     }
 
@@ -1104,10 +1563,68 @@ private:
             }
         }
 
+        for (auto& v : volcanoes_) {
+            v.remainingDuration -= dt;
+            if (v.remainingDuration <= 0.0f) continue;
+            v.pulseTimer += dt;
+            while (v.pulseTimer >= kVolcanoPulseInterval) {
+                v.pulseTimer -= kVolcanoPulseInterval;
+                damageArea(v.x, v.y, 1, kVolcanoPulseBuildingDamage, kVolcanoPulseFollowerDamage);
+            }
+        }
+
+        for (auto& storm : lightningStorms_) {
+            storm.remainingDuration -= dt;
+            if (storm.remainingDuration <= 0.0f) continue;
+            storm.strikeTimer += dt;
+            while (storm.strikeTimer >= kLightningStormInterval) {
+                storm.strikeTimer -= kLightningStormInterval;
+                triggerLightningBolt(terrain, storm);
+            }
+        }
+
+        for (auto& rain : fireRains_) {
+            rain.remainingDuration -= dt;
+            if (rain.remainingDuration <= 0.0f) continue;
+            rain.pulseTimer += dt;
+            while (rain.pulseTimer >= kFireRainPulseInterval) {
+                rain.pulseTimer -= kFireRainPulseInterval;
+                triggerFireRainPulse(terrain, rain);
+            }
+        }
+
+        for (auto& flash : lightningFlashes_) flash.remainingDuration -= dt;
+        for (auto& impact : meteorImpacts_) impact.remainingDuration -= dt;
+        for (auto& drop : fireDrops_) drop.remainingDuration -= dt;
+
         whirlwinds_.erase(
             std::remove_if(whirlwinds_.begin(), whirlwinds_.end(),
                            [](const Whirlwind& w) { return w.remainingDuration <= 0.0f; }),
             whirlwinds_.end());
+        volcanoes_.erase(
+            std::remove_if(volcanoes_.begin(), volcanoes_.end(),
+                           [](const VolcanoEruption& v) { return v.remainingDuration <= 0.0f; }),
+            volcanoes_.end());
+        lightningStorms_.erase(
+            std::remove_if(lightningStorms_.begin(), lightningStorms_.end(),
+                           [](const LightningStorm& s) { return s.remainingDuration <= 0.0f; }),
+            lightningStorms_.end());
+        lightningFlashes_.erase(
+            std::remove_if(lightningFlashes_.begin(), lightningFlashes_.end(),
+                           [](const LightningFlash& f) { return f.remainingDuration <= 0.0f; }),
+            lightningFlashes_.end());
+        meteorImpacts_.erase(
+            std::remove_if(meteorImpacts_.begin(), meteorImpacts_.end(),
+                           [](const MeteorImpact& m) { return m.remainingDuration <= 0.0f; }),
+            meteorImpacts_.end());
+        fireRains_.erase(
+            std::remove_if(fireRains_.begin(), fireRains_.end(),
+                           [](const FireRainStorm& r) { return r.remainingDuration <= 0.0f; }),
+            fireRains_.end());
+        fireDrops_.erase(
+            std::remove_if(fireDrops_.begin(), fireDrops_.end(),
+                           [](const FireDrop& d) { return d.remainingDuration <= 0.0f; }),
+            fireDrops_.end());
 
         swamps_.erase(
             std::remove_if(swamps_.begin(), swamps_.end(),
@@ -1130,11 +1647,36 @@ private:
             Follower f = followers_[idx];
             if (f.hp <= 0) continue;
 
+            if (f.shieldTimer > 0.0f) {
+                f.shieldTimer = std::max(0.0f, f.shieldTimer - dt);
+                if (f.shieldTimer <= 0.0f) {
+                    f.shieldHp = 0;
+                }
+            }
+            if (f.speedTimer > 0.0f) {
+                f.speedTimer = std::max(0.0f, f.speedTimer - dt);
+            }
+            const float effDt = dt * (f.speedTimer > 0.0f ? kSpeedMarchMultiplier : 1.0f);
+
+            // Neutral Wildmen wander peacefully without settling or fighting.
+            if (f.faction == Faction::Wild) {
+                f.moveTimer += effDt;
+                if (f.moveTimer >= kMoveInterval) {
+                    f.moveTimer -= kMoveInterval;
+                    stepRandomLand(terrain, f.x, f.y, f.rngState);
+                }
+                if (triggerSwampAt(f.x, f.y)) {
+                    f.hp = 0;
+                }
+                remaining.push_back(f);
+                continue;
+            }
+
             // Paladin/Knight behavior: autonomous crusade to burn rival settlements.
             if (f.role == FollowerRole::Knight) {
                 const Faction targetFaction =
                     (f.faction == Faction::Player) ? Faction::Enemy : Faction::Player;
-                f.actionTimer += dt;
+                f.actionTimer += effDt;
                 bool engaged = false;
                 if (f.actionTimer >= kAttackInterval) {
                     if (attackAdjacentEnemy(f.x, f.y, f.faction, f.strength)) {
@@ -1145,7 +1687,7 @@ private:
                     }
                 }
                 if (!engaged) {
-                    f.moveTimer += dt;
+                    f.moveTimer += effDt;
                     if (f.moveTimer >= kKnightMoveInterval) {
                         f.moveTimer -= kKnightMoveInterval;
                         int targetX = 0;
@@ -1186,17 +1728,17 @@ private:
                     f.whistled = false;
                 } else {
                     const int distToTarget = std::max(std::abs(f.x - target->x), std::abs(f.y - target->y));
-                    f.actionTimer += dt;
+                    f.actionTimer += effDt;
                     if (distToTarget <= 1 && f.actionTimer >= kAttackInterval) {
                         f.actionTimer -= kAttackInterval;
                         if (Building* tb = mutableBuildingAt(target->x, target->y)) {
-                            tb->hp -= 2;
+                            applyBuildingDamage(*tb, 2);
                         }
                     } else if (distToTarget > 1) {
                         f.actionTimer = kAttackInterval;
                     }
 
-                    f.moveTimer += dt;
+                    f.moveTimer += effDt;
                     if (f.moveTimer >= kChargeMoveInterval) {
                         f.moveTimer -= kChargeMoveInterval;
                         if (distToTarget > 1) {
@@ -1235,7 +1777,7 @@ private:
                         buildings_.push_back(b);
                         continue;
                     }
-                    f.moveTimer += dt;
+                    f.moveTimer += effDt;
                     if (f.moveTimer >= kMoveInterval) {
                         f.moveTimer -= kMoveInterval;
                         if (magnet_.active &&
@@ -1255,7 +1797,7 @@ private:
                             continue;
                         }
                     }
-                    f.moveTimer += dt;
+                    f.moveTimer += effDt;
                     if (f.moveTimer >= kMoveInterval) {
                         f.moveTimer -= kMoveInterval;
                         if (magnet_.active) {
@@ -1273,7 +1815,7 @@ private:
                         }
                     }
                 } else if (tribeMode_ == TribeMode::Fight) {
-                    f.actionTimer += dt;
+                    f.actionTimer += effDt;
                     bool engaged = false;
                     if (f.actionTimer >= kAttackInterval) {
                         if (attackAdjacentEnemy(f.x, f.y, Faction::Player, 1)) {
@@ -1284,7 +1826,7 @@ private:
                         }
                     }
                     if (!engaged) {
-                        f.moveTimer += dt;
+                        f.moveTimer += effDt;
                         if (f.moveTimer >= kMoveInterval) {
                             f.moveTimer -= kMoveInterval;
                             int targetX = 0;
@@ -1321,7 +1863,7 @@ private:
                         }
                     }
                 } else { // TribeMode::GoToMagnet
-                    f.moveTimer += dt;
+                    f.moveTimer += effDt;
                     if (f.moveTimer >= kMoveInterval) {
                         f.moveTimer -= kMoveInterval;
                         if (magnet_.active) {
@@ -1363,7 +1905,7 @@ private:
                 buildings_.push_back(b);
                 continue;
             }
-            f.moveTimer += dt;
+            f.moveTimer += effDt;
             if (f.moveTimer >= kMoveInterval) {
                 f.moveTimer -= kMoveInterval;
                 stepRandomLand(terrain, f.x, f.y, f.rngState);
@@ -1374,11 +1916,13 @@ private:
             remaining.push_back(f);
         }
 
-        // Preserve any hp reductions applied to enemy followers during combat
+        // Preserve any hp/shield reductions applied to followers during combat
         for (auto& r : remaining) {
             for (const auto& orig : followers_) {
                 if (orig.id == r.id) {
                     r.hp = std::min(r.hp, orig.hp);
+                    r.shieldHp = std::min(r.shieldHp, orig.shieldHp);
+                    if (r.shieldHp <= 0) r.shieldTimer = 0.0f;
                     break;
                 }
             }
@@ -1414,7 +1958,7 @@ private:
             b.arrowTowerTimer += dt;
             if (b.arrowTowerTimer >= kArrowTowerInterval) {
                 if (Follower* target = findNearestFollowerForFaction(b.x, b.y, targetFaction, kArrowTowerRange)) {
-                    target->hp -= kArrowTowerDamage;
+                    applyFollowerDamage(*target, kArrowTowerDamage);
                     b.arrowTowerTimer -= kArrowTowerInterval;
                 } else {
                     b.arrowTowerTimer = kArrowTowerInterval;
@@ -1440,10 +1984,10 @@ private:
                     }
                 }
                 if (bestTargetBuilding) {
-                    bestTargetBuilding->hp -= kCatapultDamage;
+                    applyBuildingDamage(*bestTargetBuilding, kCatapultDamage);
                     b.catapultTimer -= kCatapultInterval;
                 } else if (Follower* ef = findNearestFollowerForFaction(b.x, b.y, targetFaction, kCatapultRange)) {
-                    ef->hp -= kCatapultDamage;
+                    applyFollowerDamage(*ef, kCatapultDamage);
                     b.catapultTimer -= kCatapultInterval;
                 } else {
                     b.catapultTimer = kCatapultInterval;
@@ -1459,17 +2003,28 @@ private:
             auto& b = buildings_[idx];
             if (b.hp <= 0) continue;
 
+            if (b.shieldTimer > 0.0f) {
+                b.shieldTimer = std::max(0.0f, b.shieldTimer - dt);
+                if (b.shieldTimer <= 0.0f) {
+                    b.shieldHp = 0;
+                }
+            }
+
             // 0. Siege Bastion defenses (Arrow Tower & Catapult).
             updateBastionDefenses(b, dt);
 
+            const bool isFertile = terrain.isFertile(b.x, b.y);
+
             // 1. Mana generation from praying player followers.
             if (b.faction == Faction::Player) {
-                mana_ = std::min(kMaxMana, mana_ + static_cast<float>(b.population) * manaRateFor(b.type) * dt);
+                const float manaMult = isFertile ? kFertileManaMultiplier : 1.0f;
+                mana_ = std::min(kMaxMana, mana_ + static_cast<float>(b.population) * manaRateFor(b.type) * manaMult * dt);
             }
 
             // 2. Population growth.
             const float popFactor = 0.6f + 0.15f * static_cast<float>(b.population);
-            b.growthProgress += growthRateFor(b.type) * popFactor * dt;
+            const float growthMult = isFertile ? kFertileGrowthMultiplier : 1.0f;
+            b.growthProgress += growthRateFor(b.type) * popFactor * growthMult * dt;
 
             while (b.growthProgress >= 1.0f) {
                 b.growthProgress -= 1.0f;
@@ -1518,6 +2073,12 @@ private:
     std::vector<Follower> followers_;
     std::vector<SwampTrap> swamps_;
     std::vector<Whirlwind> whirlwinds_;
+    std::vector<VolcanoEruption> volcanoes_;
+    std::vector<LightningStorm> lightningStorms_;
+    std::vector<LightningFlash> lightningFlashes_;
+    std::vector<MeteorImpact> meteorImpacts_;
+    std::vector<FireRainStorm> fireRains_;
+    std::vector<FireDrop> fireDrops_;
     PapalMagnet magnet_{};
     TribeMode tribeMode_ = TribeMode::Settle;
     MiracleType selectedMiracle_ = MiracleType::Swamp;
