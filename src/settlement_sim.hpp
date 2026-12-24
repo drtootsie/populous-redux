@@ -578,6 +578,35 @@ public:
 
     MiracleType selectedMiracle() const noexcept { return selectedMiracle_; }
 
+    const std::array<float, kMiracleCount>& miracleCooldowns() const noexcept {
+        return miracleCooldowns_;
+    }
+
+    std::uint32_t nextId() const noexcept { return nextId_; }
+    std::uint32_t rngSeed() const noexcept { return rngSeed_; }
+
+    void restoreSnapshotState(
+        std::vector<Building> buildings,
+        std::vector<Follower> followers,
+        PapalMagnet magnet,
+        TribeMode tribeMode,
+        MiracleType selectedMiracle,
+        const std::array<float, kMiracleCount>& cooldowns,
+        float mana,
+        std::uint32_t nextId,
+        std::uint32_t rngSeed) {
+        reset();
+        buildings_ = std::move(buildings);
+        followers_ = std::move(followers);
+        magnet_ = magnet;
+        tribeMode_ = tribeMode;
+        selectedMiracle_ = selectedMiracle;
+        miracleCooldowns_ = cooldowns;
+        mana_ = std::clamp(mana, 0.0f, kMaxMana);
+        nextId_ = std::max<std::uint32_t>(1u, nextId);
+        rngSeed_ = (rngSeed == 0u) ? 0x9E3779B9u : rngSeed;
+    }
+
     float miracleCooldown(MiracleType miracle) const noexcept {
         return miracleCooldowns_[static_cast<std::size_t>(miracle)];
     }
