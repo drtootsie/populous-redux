@@ -14,15 +14,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "achievements.hpp"
 #include "audio_sfx.hpp"
 #include "game_feel.hpp"
 #include "settlement_sim.hpp"
 #include "terrain_sim.hpp"
+#include "toast_renderer.hpp"
 #include "ui_overlay.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
@@ -410,6 +413,27 @@ int main(int argc, char* argv[]) {
     populous::SettlementSim settlements;
     resetWorld(terrain, settlements);
 
+    std::string prefFilePath;
+    if (char* prefDir = SDL_GetPrefPath("PopulousRedux", "populous_redux")) {
+        prefFilePath = std::string(prefDir) + "achievements.json";
+        SDL_free(prefDir);
+    }
+    populous::AchievementStore achievements(prefFilePath);
+    achievements.load();
+    populous::ToastBannerQueue toastQueue;
+
+    int sculptCount = achievements.persistedSculptCount();
+    int miraclesCast = achievements.persistedMiraclesCast();
+    int volcanoesCast = achievements.persistedVolcanoesCast();
+
+    auto recordMiracle = [&](bool cast, populous::MiracleType type) {
+        if (!cast) return;
+        ++miraclesCast;
+        if (type == populous::MiracleType::Volcano) {
+            ++volcanoesCast;
+        }
+    };
+
     SDL_GameController* controller = openFirstController();
 
     int cx = kCols / 2;
@@ -666,7 +690,8 @@ int main(int argc, char* argv[]) {
                                 sfx.play(populous::SfxId::MenuMove);
                                 lbChordUsed = true;
                             } else if (rbHeld) {
-                                castWithSfx(settlements, settlements.selectedMiracle(), terrain, cx, cy, sfx);
+                                const auto sel = settlements.selectedMiracle();
+                                recordMiracle(castWithSfx(settlements, sel, terrain, cx, cy, sfx), sel);
                                 rbChordUsed = true;
                             } else {
                                 settlements.placeMagnet(terrain, cx, cy);
@@ -693,7 +718,9 @@ int main(int argc, char* argv[]) {
                                 settlements.upgradeCastleArrowTower(cx, cy);
                                 lbChordUsed = true;
                             } else if (rbHeld) {
-                                castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx);
+                                recordMiracle(
+                                    castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx),
+                                    populous::MiracleType::Swamp);
                                 rbChordUsed = true;
                             } else {
                                 settlements.whistleFollowers(cx, cy);
@@ -705,7 +732,9 @@ int main(int argc, char* argv[]) {
                                 settlements.upgradeCastleCatapult(cx, cy);
                                 lbChordUsed = true;
                             } else if (rbHeld) {
-                                castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx);
+                                recordMiracle(
+                                    castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx),
+                                    populous::MiracleType::Earthquake);
                                 rbChordUsed = true;
                             } else {
                                 settlements.chargeNearestEnemyCastle(cx, cy);
@@ -854,10 +883,16 @@ int main(int argc, char* argv[]) {
                         case SDLK_a: case SDLK_LEFT: if (cx > 0) --cx; break;
                         case SDLK_d: case SDLK_RIGHT: if (cx < kCols - 1) ++cx; break;
                         case SDLK_e:
-                            if (terrain.raiseAt(cx, cy)) sfx.play(populous::SfxId::TerrainRaise);
+                            if (terrain.raiseAt(cx, cy)) {
+                                sfx.play(populous::SfxId::TerrainRaise);
+                                ++sculptCount;
+                            }
                             break;
                         case SDLK_q:
-                            if (terrain.lowerAt(cx, cy)) sfx.play(populous::SfxId::TerrainLower);
+                            if (terrain.lowerAt(cx, cy)) {
+                                sfx.play(populous::SfxId::TerrainLower);
+                                ++sculptCount;
+                            }
                             break;
                         case SDLK_SPACE:
                             settlements.placeMagnet(terrain, cx, cy);
@@ -871,9 +906,11 @@ int main(int argc, char* argv[]) {
                             settlements.cycleMiracle();
                             sfx.play(populous::SfxId::MenuMove);
                             break;
-                        case SDLK_g: case SDLK_RETURN:
-                            castWithSfx(settlements, settlements.selectedMiracle(), terrain, cx, cy, sfx);
+                        case SDLK_g: case SDLK_RETURN: {
+                            const auto sel = settlements.selectedMiracle();
+                            recordMiracle(castWithSfx(settlements, sel, terrain, cx, cy, sfx), sel);
                             break;
+                        }
                         case SDLK_x:
                             settlements.whistleFollowers(cx, cy);
                             sfx.play(populous::SfxId::Prayer);
@@ -884,14 +921,14 @@ int main(int argc, char* argv[]) {
                             break;
                         case SDLK_1: settlements.upgradeCastleArrowTower(cx, cy); break;
                         case SDLK_2: settlements.upgradeCastleCatapult(cx, cy); break;
-                        case SDLK_3: castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx); break;
-                        case SDLK_4: castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx); break;
-                        case SDLK_5: castWithSfx(settlements, populous::MiracleType::Flood, terrain, cx, cy, sfx); break;
-                        case SDLK_6: castWithSfx(settlements, populous::MiracleType::Whirlwind, terrain, cx, cy, sfx); break;
-                        case SDLK_7: castWithSfx(settlements, populous::MiracleType::Volcano, terrain, cx, cy, sfx); break;
-                        case SDLK_8: castWithSfx(settlements, populous::MiracleType::LightningStorm, terrain, cx, cy, sfx); break;
-                        case SDLK_9: castWithSfx(settlements, populous::MiracleType::MeteorStrike, terrain, cx, cy, sfx); break;
-                        case SDLK_0: castWithSfx(settlements, populous::MiracleType::FireRain, terrain, cx, cy, sfx); break;
+                        case SDLK_3: recordMiracle(castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx), populous::MiracleType::Swamp); break;
+                        case SDLK_4: recordMiracle(castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx), populous::MiracleType::Earthquake); break;
+                        case SDLK_5: recordMiracle(castWithSfx(settlements, populous::MiracleType::Flood, terrain, cx, cy, sfx), populous::MiracleType::Flood); break;
+                        case SDLK_6: recordMiracle(castWithSfx(settlements, populous::MiracleType::Whirlwind, terrain, cx, cy, sfx), populous::MiracleType::Whirlwind); break;
+                        case SDLK_7: recordMiracle(castWithSfx(settlements, populous::MiracleType::Volcano, terrain, cx, cy, sfx), populous::MiracleType::Volcano); break;
+                        case SDLK_8: recordMiracle(castWithSfx(settlements, populous::MiracleType::LightningStorm, terrain, cx, cy, sfx), populous::MiracleType::LightningStorm); break;
+                        case SDLK_9: recordMiracle(castWithSfx(settlements, populous::MiracleType::MeteorStrike, terrain, cx, cy, sfx), populous::MiracleType::MeteorStrike); break;
+                        case SDLK_0: recordMiracle(castWithSfx(settlements, populous::MiracleType::FireRain, terrain, cx, cy, sfx), populous::MiracleType::FireRain); break;
                         case SDLK_k:
                             if (settlements.promoteStrongestFollowerToKnight(cx, cy)) {
                                 sfx.play(populous::SfxId::Prayer);
@@ -989,10 +1026,16 @@ int main(int argc, char* argv[]) {
                 const bool ltHeld = lt > kTriggerThreshold;
 
                 if (rtHeld && (!prevRtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
-                    if (terrain.raiseAt(cx, cy)) sfx.play(populous::SfxId::TerrainRaise);
+                    if (terrain.raiseAt(cx, cy)) {
+                        sfx.play(populous::SfxId::TerrainRaise);
+                        ++sculptCount;
+                    }
                     lastSculptTick = now;
                 } else if (ltHeld && (!prevLtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
-                    if (terrain.lowerAt(cx, cy)) sfx.play(populous::SfxId::TerrainLower);
+                    if (terrain.lowerAt(cx, cy)) {
+                        sfx.play(populous::SfxId::TerrainLower);
+                        ++sculptCount;
+                    }
                     lastSculptTick = now;
                 }
                 prevRtHeld = rtHeld;
@@ -1002,6 +1045,25 @@ int main(int argc, char* argv[]) {
 
         if (screen == populous::GameScreen::Playing) {
             settlements.step(terrain, dt * kSpeedMultipliers[simSpeedIndex]);
+        }
+
+        {
+            const auto st = settlements.stats();
+            const populous::AchievementContext actx{
+                sculptCount,
+                miraclesCast,
+                volcanoesCast,
+                st.castles,
+                st.knights
+            };
+            const auto newlyUnlocked = achievements.evaluate(actx);
+            if (!newlyUnlocked.empty()) {
+                for (const auto& def : newlyUnlocked) {
+                    toastQueue.push(def.title, def.description);
+                }
+                achievements.save();
+            }
+            toastQueue.update(dt);
         }
 
         if (now - lastTitleTick >= 250) {
@@ -1097,6 +1159,8 @@ int main(int argc, char* argv[]) {
         } else if (screen == populous::GameScreen::MiracleRadial) {
             populous::drawMiracleRadialOverlay(renderer, safe, radial, settlements);
         }
+
+        toastQueue.render(renderer, 1280);
 
         SDL_RenderPresent(renderer);
     }
