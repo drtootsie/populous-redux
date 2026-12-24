@@ -14,8 +14,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "achievements.hpp"
+#include "audio_sfx.hpp"
+#include "game_feel.hpp"
 #include "settlement_sim.hpp"
 #include "terrain_sim.hpp"
+#include "toast_renderer.hpp"
+#include "ui_overlay.hpp"
 #include "xbox_cert.hpp"
 
 #include <algorithm>
@@ -363,6 +368,46 @@ void drawControllerDisconnectPrompt(SDL_Renderer* renderer,
     SDL_RenderFillRect(renderer, &subBar);
 }
 
+populous::SfxId sfxForMiracle(populous::MiracleType m) noexcept {
+    switch (m) {
+        case populous::MiracleType::LightningStorm:
+        case populous::MiracleType::Earthquake:
+        case populous::MiracleType::Volcano:
+        case populous::MiracleType::MeteorStrike:
+        case populous::MiracleType::FireRain:
+            return populous::SfxId::Thunder;
+        case populous::MiracleType::FertileLand:
+        case populous::MiracleType::ShieldAura:
+        case populous::MiracleType::ConvertWildmen:
+        case populous::MiracleType::SpeedMarch:
+            return populous::SfxId::Prayer;
+        case populous::MiracleType::Swamp:
+        case populous::MiracleType::Flood:
+        case populous::MiracleType::Whirlwind:
+            return populous::SfxId::MiracleCast;
+    }
+    return populous::SfxId::MiracleCast;
+}
+
+void resetWorld(populous::TerrainMap& terrain, populous::SettlementSim& settlements) {
+    terrain.setWaterline(0);
+    terrain.seedDefaultIsland();
+    settlements.reset();
+    settlements.seedInitialFollowers(terrain, 3);
+    settlements.seedInitialWildmen(terrain, 4);
+    settlements.seedEnemyOutpost(terrain);
+}
+
+bool castWithSfx(populous::SettlementSim& sim, populous::MiracleType m,
+                 populous::TerrainMap& terrain, int cx, int cy,
+                 populous::AudioSfxEngine& sfx) {
+    if (sim.castMiracle(m, terrain, cx, cy)) {
+        sfx.play(sfxForMiracle(m));
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -391,10 +436,11 @@ int main(int argc, char* argv[]) {
     constexpr int kCols = 32;
     constexpr int kRows = 18;
     constexpr int kTileSize = 40;
-    constexpr int kStickDeadzone = 8000;
+    constexpr int kLogicalW = 1280;
+    constexpr int kLogicalH = 720;
     constexpr int kTriggerThreshold = 16000;
-    constexpr Uint32 kMoveRepeatMs = 110;
     constexpr Uint32 kSculptRepeatMs = 140;
+    constexpr Uint32 kMenuRepeatMs = 170;
     const populous::xbox::SafeRect safeZone = populous::xbox::TvSafeZone::titleSafeRect(1280, 720);
 
     std::string suspendSavePath = "suspend_state.bin";
@@ -403,13 +449,33 @@ int main(int argc, char* argv[]) {
         SDL_free(prefPath);
     }
 
-    populous::TerrainMap terrain(kCols, kRows, 0);
-    terrain.seedDefaultIsland();
+    populous::AudioSfxEngine sfx;
+    sfx.init();
 
+    populous::TerrainMap terrain(kCols, kRows, 0);
     populous::SettlementSim settlements;
-    settlements.seedInitialFollowers(terrain, 3);
-    settlements.seedInitialWildmen(terrain, 4);
-    settlements.seedEnemyOutpost(terrain);
+    resetWorld(terrain, settlements);
+
+    std::string prefFilePath;
+    if (char* prefDir = SDL_GetPrefPath("PopulousRedux", "populous_redux")) {
+        prefFilePath = std::string(prefDir) + "achievements.json";
+        SDL_free(prefDir);
+    }
+    populous::AchievementStore achievements(prefFilePath);
+    achievements.load();
+    populous::ToastBannerQueue toastQueue;
+
+    int sculptCount = achievements.persistedSculptCount();
+    int miraclesCast = achievements.persistedMiraclesCast();
+    int volcanoesCast = achievements.persistedVolcanoesCast();
+
+    auto recordMiracle = [&](bool cast, populous::MiracleType type) {
+        if (!cast) return;
+        ++miraclesCast;
+        if (type == populous::MiracleType::Volcano) {
+            ++volcanoesCast;
+        }
+    };
 
     SDL_GameController* controller = openFirstController();
     populous::xbox::ControllerPromptState promptState;
@@ -447,9 +513,16 @@ int main(int argc, char* argv[]) {
         populous::xbox::saveSnapshotToFile(suspendSavePath, snap);
     };
 
+    populous::ControlConfig config;
+    populous::GameScreen screen = populous::GameScreen::Title;
+    populous::MiracleRadialState radial;
+    int titleIndex = 0;
+    int pauseIndex = 0;
+
     Uint32 lastFrameTick = SDL_GetTicks();
     Uint32 lastTitleTick = lastFrameTick;
     Uint32 lastMoveTick = 0;
+    Uint32 lastMenuMoveTick = 0;
     Uint32 lastSculptTick = 0;
     bool prevRtHeld = false;
     bool prevLtHeld = false;
@@ -457,6 +530,101 @@ int main(int argc, char* argv[]) {
     bool lbChordUsed = false;
     bool rbHeld = false;
     bool rbChordUsed = false;
+
+    auto adjustTitleSetting = [&](int delta) {
+        switch (static_cast<populous::TitleMenuItem>(titleIndex)) {
+            case populous::TitleMenuItem::Deadzone:
+                config.adjustDeadzone(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::TitleMenuItem::PanSpeed:
+                config.adjustPanRepeatMs(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::TitleMenuItem::SafeZone:
+                config.adjustSafeZone(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::TitleMenuItem::Audio:
+                config.sfxMuted = !config.sfxMuted;
+                sfx.setMuted(config.sfxMuted);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            default:
+                break;
+        }
+    };
+
+    auto confirmTitleItem = [&]() {
+        sfx.play(populous::SfxId::MenuConfirm);
+        switch (static_cast<populous::TitleMenuItem>(titleIndex)) {
+            case populous::TitleMenuItem::Play:
+                screen = populous::GameScreen::Playing;
+                break;
+            case populous::TitleMenuItem::Audio:
+                config.sfxMuted = !config.sfxMuted;
+                sfx.setMuted(config.sfxMuted);
+                break;
+            case populous::TitleMenuItem::Quit:
+                running = false;
+                break;
+            default:
+                break;
+        }
+    };
+
+    auto adjustPauseSetting = [&](int delta) {
+        switch (static_cast<populous::PauseMenuItem>(pauseIndex)) {
+            case populous::PauseMenuItem::SimSpeed:
+                simSpeedIndex = (simSpeedIndex + delta + 4) % 4;
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::PauseMenuItem::Deadzone:
+                config.adjustDeadzone(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::PauseMenuItem::PanSpeed:
+                config.adjustPanRepeatMs(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::PauseMenuItem::SafeZone:
+                config.adjustSafeZone(delta);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            case populous::PauseMenuItem::Audio:
+                config.sfxMuted = !config.sfxMuted;
+                sfx.setMuted(config.sfxMuted);
+                sfx.play(populous::SfxId::MenuMove);
+                break;
+            default:
+                break;
+        }
+    };
+
+    auto confirmPauseItem = [&]() {
+        sfx.play(populous::SfxId::MenuConfirm);
+        switch (static_cast<populous::PauseMenuItem>(pauseIndex)) {
+            case populous::PauseMenuItem::Resume:
+                screen = populous::GameScreen::Playing;
+                break;
+            case populous::PauseMenuItem::RestartWorld:
+                resetWorld(terrain, settlements);
+                screen = populous::GameScreen::Playing;
+                break;
+            case populous::PauseMenuItem::SimSpeed:
+                simSpeedIndex = (simSpeedIndex + 1) % 4;
+                break;
+            case populous::PauseMenuItem::Audio:
+                config.sfxMuted = !config.sfxMuted;
+                sfx.setMuted(config.sfxMuted);
+                break;
+            case populous::PauseMenuItem::TitleScreen:
+                screen = populous::GameScreen::Title;
+                break;
+            default:
+                break;
+        }
+    };
 
     while (running) {
         const Uint32 now = SDL_GetTicks();
@@ -488,143 +656,377 @@ int main(int argc, char* argv[]) {
                     }
                 }
             } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-                switch (e.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                        if (cy > 0) --cy;
-                        lastMoveTick = now;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                        if (cy < kRows - 1) ++cy;
-                        lastMoveTick = now;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-                        if (cx > 0) --cx;
-                        lastMoveTick = now;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-                        if (cx < kCols - 1) ++cx;
-                        lastMoveTick = now;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_A:
-                        if (lbHeld) {
-                            settlements.cycleMiracleBackward();
-                            lbChordUsed = true;
-                        } else if (rbHeld) {
-                            settlements.castSelectedMiracle(terrain, cx, cy);
-                            rbChordUsed = true;
-                        } else {
-                            settlements.placeMagnet(terrain, cx, cy);
-                        }
-                        break;
-                    case SDL_CONTROLLER_BUTTON_B:
-                        if (lbHeld) {
-                            settlements.promoteStrongestFollowerToKnight(cx, cy);
-                            lbChordUsed = true;
-                        } else if (rbHeld) {
-                            settlements.cycleMiracle();
-                            rbChordUsed = true;
-                        } else {
-                            settlements.cycleTribeMode();
-                        }
-                        break;
-                    case SDL_CONTROLLER_BUTTON_X:
-                        if (lbHeld) {
-                            settlements.upgradeCastleArrowTower(cx, cy);
-                            lbChordUsed = true;
-                        } else if (rbHeld) {
-                            settlements.castMiracle(populous::MiracleType::Swamp, terrain, cx, cy);
-                            rbChordUsed = true;
-                        } else {
-                            settlements.whistleFollowers(cx, cy);
-                        }
-                        break;
-                    case SDL_CONTROLLER_BUTTON_Y:
-                        if (lbHeld) {
-                            settlements.upgradeCastleCatapult(cx, cy);
-                            lbChordUsed = true;
-                        } else if (rbHeld) {
-                            settlements.castMiracle(populous::MiracleType::Earthquake, terrain, cx, cy);
-                            rbChordUsed = true;
-                        } else {
-                            settlements.chargeNearestEnemyCastle(cx, cy);
-                        }
-                        break;
-                    case SDL_CONTROLLER_BUTTON_BACK:
-                        simSpeedIndex = (simSpeedIndex + 1) % 4;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-                        lbHeld = true;
-                        lbChordUsed = false;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-                        rbHeld = true;
-                        rbChordUsed = false;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_START:
-                        terrain.setWaterline(0);
-                        terrain.seedDefaultIsland();
-                        settlements.reset();
-                        settlements.seedInitialFollowers(terrain, 3);
-                        settlements.seedInitialWildmen(terrain, 4);
-                        settlements.seedEnemyOutpost(terrain);
-                        break;
-                    default:
-                        break;
+                if (screen == populous::GameScreen::Title) {
+                    constexpr int kTitleCount = static_cast<int>(populous::TitleMenuItem::Count);
+                    switch (e.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                            titleIndex = (titleIndex - 1 + kTitleCount) % kTitleCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                            titleIndex = (titleIndex + 1) % kTitleCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                            adjustTitleSetting(-1);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                            adjustTitleSetting(1);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                        case SDL_CONTROLLER_BUTTON_START:
+                            confirmTitleItem();
+                            break;
+                        default:
+                            break;
+                    }
+                } else if (screen == populous::GameScreen::Pause) {
+                    constexpr int kPauseCount = static_cast<int>(populous::PauseMenuItem::Count);
+                    switch (e.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                            pauseIndex = (pauseIndex - 1 + kPauseCount) % kPauseCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                            pauseIndex = (pauseIndex + 1) % kPauseCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                            adjustPauseSetting(-1);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                            adjustPauseSetting(1);
+                            lastMenuMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                            confirmPauseItem();
+                            break;
+                        case SDL_CONTROLLER_BUTTON_B:
+                        case SDL_CONTROLLER_BUTTON_START:
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        default:
+                            break;
+                    }
+                } else if (screen == populous::GameScreen::MiracleRadial) {
+                    switch (e.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+                            radial.cycle(-1);
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                            radial.cycle(1);
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                            settlements.setSelectedMiracle(radial.highlightedMiracle());
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            radial.openedByStick = false;
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_B:
+                        case SDL_CONTROLLER_BUTTON_START:
+                            sfx.play(populous::SfxId::MenuMove);
+                            radial.openedByStick = false;
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        default:
+                            break;
+                    }
+                } else {
+                    switch (e.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                            if (cy > 0) --cy;
+                            lastMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                            if (cy < kRows - 1) ++cy;
+                            lastMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                            if (cx > 0) --cx;
+                            lastMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                            if (cx < kCols - 1) ++cx;
+                            lastMoveTick = now;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                            if (lbHeld) {
+                                settlements.cycleMiracleBackward();
+                                sfx.play(populous::SfxId::MenuMove);
+                                lbChordUsed = true;
+                            } else if (rbHeld) {
+                                const auto sel = settlements.selectedMiracle();
+                                recordMiracle(castWithSfx(settlements, sel, terrain, cx, cy, sfx), sel);
+                                rbChordUsed = true;
+                            } else {
+                                settlements.placeMagnet(terrain, cx, cy);
+                                sfx.play(populous::SfxId::Prayer);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_B:
+                            if (lbHeld) {
+                                if (settlements.promoteStrongestFollowerToKnight(cx, cy)) {
+                                    sfx.play(populous::SfxId::Prayer);
+                                }
+                                lbChordUsed = true;
+                            } else if (rbHeld) {
+                                settlements.cycleMiracle();
+                                sfx.play(populous::SfxId::MenuMove);
+                                rbChordUsed = true;
+                            } else {
+                                settlements.cycleTribeMode();
+                                sfx.play(populous::SfxId::MenuMove);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_X:
+                            if (lbHeld) {
+                                settlements.upgradeCastleArrowTower(cx, cy);
+                                lbChordUsed = true;
+                            } else if (rbHeld) {
+                                recordMiracle(
+                                    castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx),
+                                    populous::MiracleType::Swamp);
+                                rbChordUsed = true;
+                            } else {
+                                settlements.whistleFollowers(cx, cy);
+                                sfx.play(populous::SfxId::Prayer);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_Y:
+                            if (lbHeld) {
+                                settlements.upgradeCastleCatapult(cx, cy);
+                                lbChordUsed = true;
+                            } else if (rbHeld) {
+                                recordMiracle(
+                                    castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx),
+                                    populous::MiracleType::Earthquake);
+                                rbChordUsed = true;
+                            } else {
+                                settlements.chargeNearestEnemyCastle(cx, cy);
+                                sfx.play(populous::SfxId::Prayer);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_BACK:
+                            simSpeedIndex = (simSpeedIndex + 1) % 4;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+                            lbHeld = true;
+                            lbChordUsed = false;
+                            if (rbHeld) {
+                                radial.syncFromMiracle(settlements.selectedMiracle());
+                                radial.openedByStick = false;
+                                screen = populous::GameScreen::MiracleRadial;
+                                lbChordUsed = true;
+                                rbChordUsed = true;
+                                sfx.play(populous::SfxId::MenuConfirm);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                            rbHeld = true;
+                            rbChordUsed = false;
+                            if (lbHeld) {
+                                radial.syncFromMiracle(settlements.selectedMiracle());
+                                radial.openedByStick = false;
+                                screen = populous::GameScreen::MiracleRadial;
+                                lbChordUsed = true;
+                                rbChordUsed = true;
+                                sfx.play(populous::SfxId::MenuConfirm);
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_START:
+                            pauseIndex = 0;
+                            screen = populous::GameScreen::Pause;
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            break;
+                        default:
+                            break;
+                    }
                 }
             } else if (e.type == SDL_CONTROLLERBUTTONUP) {
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-                    if (lbHeld && !lbChordUsed) {
+                    if (screen == populous::GameScreen::Playing && lbHeld && !lbChordUsed) {
                         terrain.setWaterline(terrain.waterline() - 1);
                     }
                     lbHeld = false;
                     lbChordUsed = false;
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                    if (rbHeld && !rbChordUsed) {
+                    if (screen == populous::GameScreen::Playing && rbHeld && !rbChordUsed) {
                         terrain.setWaterline(terrain.waterline() + 1);
                     }
                     rbHeld = false;
                     rbChordUsed = false;
                 }
             } else if (e.type == SDL_KEYDOWN) {
-                switch (e.key.keysym.sym) {
-                    case SDLK_ESCAPE: running = false; break;
-                    case SDLK_w: case SDLK_UP: if (cy > 0) --cy; break;
-                    case SDLK_s: case SDLK_DOWN: if (cy < kRows - 1) ++cy; break;
-                    case SDLK_a: case SDLK_LEFT: if (cx > 0) --cx; break;
-                    case SDLK_d: case SDLK_RIGHT: if (cx < kCols - 1) ++cx; break;
-                    case SDLK_e: terrain.raiseAt(cx, cy); break;
-                    case SDLK_q: terrain.lowerAt(cx, cy); break;
-                    case SDLK_SPACE: settlements.placeMagnet(terrain, cx, cy); break;
-                    case SDLK_m: settlements.cycleTribeMode(); break;
-                    case SDLK_n: settlements.cycleMiracle(); break;
-                    case SDLK_g: case SDLK_RETURN: settlements.castSelectedMiracle(terrain, cx, cy); break;
-                    case SDLK_x: settlements.whistleFollowers(cx, cy); break;
-                    case SDLK_c: settlements.chargeNearestEnemyCastle(cx, cy); break;
-                    case SDLK_1: settlements.upgradeCastleArrowTower(cx, cy); break;
-                    case SDLK_2: settlements.upgradeCastleCatapult(cx, cy); break;
-                    case SDLK_3: settlements.castMiracle(populous::MiracleType::Swamp, terrain, cx, cy); break;
-                    case SDLK_4: settlements.castMiracle(populous::MiracleType::Earthquake, terrain, cx, cy); break;
-                    case SDLK_5: settlements.castMiracle(populous::MiracleType::Flood, terrain, cx, cy); break;
-                    case SDLK_6: settlements.castMiracle(populous::MiracleType::Whirlwind, terrain, cx, cy); break;
-                    case SDLK_7: settlements.castMiracle(populous::MiracleType::Volcano, terrain, cx, cy); break;
-                    case SDLK_8: settlements.castMiracle(populous::MiracleType::LightningStorm, terrain, cx, cy); break;
-                    case SDLK_9: settlements.castMiracle(populous::MiracleType::MeteorStrike, terrain, cx, cy); break;
-                    case SDLK_0: settlements.castMiracle(populous::MiracleType::FireRain, terrain, cx, cy); break;
-                    case SDLK_k: settlements.promoteStrongestFollowerToKnight(cx, cy); break;
-                    case SDLK_TAB: simSpeedIndex = (simSpeedIndex + 1) % 4; break;
-                    case SDLK_f: terrain.erodeCoast(1); break;
-                    case SDLK_p: showPlateaus = !showPlateaus; break;
-                    case SDLK_LEFTBRACKET: terrain.setWaterline(terrain.waterline() - 1); break;
-                    case SDLK_RIGHTBRACKET: terrain.setWaterline(terrain.waterline() + 1); break;
-                    case SDLK_r:
-                        terrain.setWaterline(0);
-                        terrain.seedDefaultIsland();
-                        settlements.reset();
-                        settlements.seedInitialFollowers(terrain, 3);
-                        settlements.seedInitialWildmen(terrain, 4);
-                        settlements.seedEnemyOutpost(terrain);
-                        break;
-                    default: break;
+                if (screen == populous::GameScreen::Title) {
+                    constexpr int kTitleCount = static_cast<int>(populous::TitleMenuItem::Count);
+                    switch (e.key.keysym.sym) {
+                        case SDLK_ESCAPE: running = false; break;
+                        case SDLK_w: case SDLK_UP:
+                            titleIndex = (titleIndex - 1 + kTitleCount) % kTitleCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_s: case SDLK_DOWN:
+                            titleIndex = (titleIndex + 1) % kTitleCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_a: case SDLK_LEFT:
+                            adjustTitleSetting(-1);
+                            break;
+                        case SDLK_d: case SDLK_RIGHT:
+                            adjustTitleSetting(1);
+                            break;
+                        case SDLK_RETURN: case SDLK_SPACE:
+                            confirmTitleItem();
+                            break;
+                        default: break;
+                    }
+                } else if (screen == populous::GameScreen::Pause) {
+                    constexpr int kPauseCount = static_cast<int>(populous::PauseMenuItem::Count);
+                    switch (e.key.keysym.sym) {
+                        case SDLK_ESCAPE:
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        case SDLK_w: case SDLK_UP:
+                            pauseIndex = (pauseIndex - 1 + kPauseCount) % kPauseCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_s: case SDLK_DOWN:
+                            pauseIndex = (pauseIndex + 1) % kPauseCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_a: case SDLK_LEFT:
+                            adjustPauseSetting(-1);
+                            break;
+                        case SDLK_d: case SDLK_RIGHT:
+                            adjustPauseSetting(1);
+                            break;
+                        case SDLK_RETURN: case SDLK_SPACE:
+                            confirmPauseItem();
+                            break;
+                        default: break;
+                    }
+                } else if (screen == populous::GameScreen::MiracleRadial) {
+                    switch (e.key.keysym.sym) {
+                        case SDLK_ESCAPE: case SDLK_b: case SDLK_F2:
+                            sfx.play(populous::SfxId::MenuMove);
+                            radial.openedByStick = false;
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        case SDLK_a: case SDLK_LEFT: case SDLK_w: case SDLK_UP:
+                            radial.cycle(-1);
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_d: case SDLK_RIGHT: case SDLK_s: case SDLK_DOWN:
+                            radial.cycle(1);
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_RETURN: case SDLK_SPACE:
+                            settlements.setSelectedMiracle(radial.highlightedMiracle());
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            radial.openedByStick = false;
+                            screen = populous::GameScreen::Playing;
+                            break;
+                        default: break;
+                    }
+                } else {
+                    switch (e.key.keysym.sym) {
+                        case SDLK_ESCAPE:
+                            pauseIndex = 0;
+                            screen = populous::GameScreen::Pause;
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            break;
+                        case SDLK_b: case SDLK_F2:
+                            radial.syncFromMiracle(settlements.selectedMiracle());
+                            radial.openedByStick = false;
+                            screen = populous::GameScreen::MiracleRadial;
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            break;
+                        case SDLK_w: case SDLK_UP: if (cy > 0) --cy; break;
+                        case SDLK_s: case SDLK_DOWN: if (cy < kRows - 1) ++cy; break;
+                        case SDLK_a: case SDLK_LEFT: if (cx > 0) --cx; break;
+                        case SDLK_d: case SDLK_RIGHT: if (cx < kCols - 1) ++cx; break;
+                        case SDLK_e:
+                            if (terrain.raiseAt(cx, cy)) {
+                                sfx.play(populous::SfxId::TerrainRaise);
+                                ++sculptCount;
+                            }
+                            break;
+                        case SDLK_q:
+                            if (terrain.lowerAt(cx, cy)) {
+                                sfx.play(populous::SfxId::TerrainLower);
+                                ++sculptCount;
+                            }
+                            break;
+                        case SDLK_SPACE:
+                            settlements.placeMagnet(terrain, cx, cy);
+                            sfx.play(populous::SfxId::Prayer);
+                            break;
+                        case SDLK_m:
+                            settlements.cycleTribeMode();
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_n:
+                            settlements.cycleMiracle();
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_g: case SDLK_RETURN: {
+                            const auto sel = settlements.selectedMiracle();
+                            recordMiracle(castWithSfx(settlements, sel, terrain, cx, cy, sfx), sel);
+                            break;
+                        }
+                        case SDLK_x:
+                            settlements.whistleFollowers(cx, cy);
+                            sfx.play(populous::SfxId::Prayer);
+                            break;
+                        case SDLK_c:
+                            settlements.chargeNearestEnemyCastle(cx, cy);
+                            sfx.play(populous::SfxId::Prayer);
+                            break;
+                        case SDLK_1: settlements.upgradeCastleArrowTower(cx, cy); break;
+                        case SDLK_2: settlements.upgradeCastleCatapult(cx, cy); break;
+                        case SDLK_3: recordMiracle(castWithSfx(settlements, populous::MiracleType::Swamp, terrain, cx, cy, sfx), populous::MiracleType::Swamp); break;
+                        case SDLK_4: recordMiracle(castWithSfx(settlements, populous::MiracleType::Earthquake, terrain, cx, cy, sfx), populous::MiracleType::Earthquake); break;
+                        case SDLK_5: recordMiracle(castWithSfx(settlements, populous::MiracleType::Flood, terrain, cx, cy, sfx), populous::MiracleType::Flood); break;
+                        case SDLK_6: recordMiracle(castWithSfx(settlements, populous::MiracleType::Whirlwind, terrain, cx, cy, sfx), populous::MiracleType::Whirlwind); break;
+                        case SDLK_7: recordMiracle(castWithSfx(settlements, populous::MiracleType::Volcano, terrain, cx, cy, sfx), populous::MiracleType::Volcano); break;
+                        case SDLK_8: recordMiracle(castWithSfx(settlements, populous::MiracleType::LightningStorm, terrain, cx, cy, sfx), populous::MiracleType::LightningStorm); break;
+                        case SDLK_9: recordMiracle(castWithSfx(settlements, populous::MiracleType::MeteorStrike, terrain, cx, cy, sfx), populous::MiracleType::MeteorStrike); break;
+                        case SDLK_0: recordMiracle(castWithSfx(settlements, populous::MiracleType::FireRain, terrain, cx, cy, sfx), populous::MiracleType::FireRain); break;
+                        case SDLK_k:
+                            if (settlements.promoteStrongestFollowerToKnight(cx, cy)) {
+                                sfx.play(populous::SfxId::Prayer);
+                            }
+                            break;
+                        case SDLK_TAB:
+                            simSpeedIndex = (simSpeedIndex + 1) % 4;
+                            sfx.play(populous::SfxId::MenuMove);
+                            break;
+                        case SDLK_f: terrain.erodeCoast(1); break;
+                        case SDLK_p: showPlateaus = !showPlateaus; break;
+                        case SDLK_LEFTBRACKET: terrain.setWaterline(terrain.waterline() - 1); break;
+                        case SDLK_RIGHTBRACKET: terrain.setWaterline(terrain.waterline() + 1); break;
+                        case SDLK_r:
+                            resetWorld(terrain, settlements);
+                            sfx.play(populous::SfxId::MenuConfirm);
+                            break;
+                        default: break;
+                    }
                 }
             }
         }
@@ -632,38 +1034,115 @@ int main(int argc, char* argv[]) {
         if (controller) {
             const Sint16 lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
             const Sint16 ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
-            const bool dpadUp = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP) != 0;
-            const bool dpadDown = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN) != 0;
-            const bool dpadLeft = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT) != 0;
-            const bool dpadRight = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) != 0;
+            const auto leftStick = populous::applyRadialDeadzone(lx, ly, config.stickDeadzone);
 
-            const int moveX = (lx > kStickDeadzone || dpadRight) ? 1 : ((lx < -kStickDeadzone || dpadLeft) ? -1 : 0);
-            const int moveY = (ly > kStickDeadzone || dpadDown) ? 1 : ((ly < -kStickDeadzone || dpadUp) ? -1 : 0);
+            const Sint16 rx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
+            const Sint16 ry = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
+            const auto rightStick = populous::applyRadialDeadzone(rx, ry, config.stickDeadzone);
 
-            if ((moveX != 0 || moveY != 0) && (now - lastMoveTick >= kMoveRepeatMs)) {
-                cx = std::clamp(cx + moveX, 0, kCols - 1);
-                cy = std::clamp(cy + moveY, 0, kRows - 1);
-                lastMoveTick = now;
+            if (screen == populous::GameScreen::Title || screen == populous::GameScreen::Pause) {
+                if ((leftStick.dirY != 0 || leftStick.dirX != 0) && (now - lastMenuMoveTick >= kMenuRepeatMs)) {
+                    if (screen == populous::GameScreen::Title) {
+                        constexpr int kTitleCount = static_cast<int>(populous::TitleMenuItem::Count);
+                        if (leftStick.dirY != 0) {
+                            titleIndex = (titleIndex + leftStick.dirY + kTitleCount) % kTitleCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                        } else if (leftStick.dirX != 0) {
+                            adjustTitleSetting(leftStick.dirX);
+                        }
+                    } else {
+                        constexpr int kPauseCount = static_cast<int>(populous::PauseMenuItem::Count);
+                        if (leftStick.dirY != 0) {
+                            pauseIndex = (pauseIndex + leftStick.dirY + kPauseCount) % kPauseCount;
+                            sfx.play(populous::SfxId::MenuMove);
+                        } else if (leftStick.dirX != 0) {
+                            adjustPauseSetting(leftStick.dirX);
+                        }
+                    }
+                    lastMenuMoveTick = now;
+                }
+            } else if (screen == populous::GameScreen::MiracleRadial) {
+                if (rightStick.magnitude > 0.25f) {
+                    const int prev = radial.highlightedIndex;
+                    radial.selectFromStick(rightStick.x, rightStick.y, 0.25f);
+                    if (radial.highlightedIndex != prev) {
+                        sfx.play(populous::SfxId::MenuMove);
+                    }
+                } else if (radial.openedByStick) {
+                    settlements.setSelectedMiracle(radial.highlightedMiracle());
+                    sfx.play(populous::SfxId::MenuConfirm);
+                    radial.openedByStick = false;
+                    screen = populous::GameScreen::Playing;
+                }
+            } else {
+                if (rightStick.magnitude > 0.35f) {
+                    radial.syncFromMiracle(settlements.selectedMiracle());
+                    radial.selectFromStick(rightStick.x, rightStick.y, 0.25f);
+                    radial.openedByStick = true;
+                    screen = populous::GameScreen::MiracleRadial;
+                    sfx.play(populous::SfxId::MenuMove);
+                }
+
+                const bool dpadUp = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP) != 0;
+                const bool dpadDown = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN) != 0;
+                const bool dpadLeft = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT) != 0;
+                const bool dpadRight = SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) != 0;
+
+                const int moveX = dpadRight ? 1 : (dpadLeft ? -1 : leftStick.dirX);
+                const int moveY = dpadDown ? 1 : (dpadUp ? -1 : leftStick.dirY);
+                const float panMag = (dpadUp || dpadDown || dpadLeft || dpadRight) ? 1.0f : leftStick.magnitude;
+                const Uint32 panInterval = populous::computePanIntervalMs(config, panMag);
+
+                if ((moveX != 0 || moveY != 0) && (now - lastMoveTick >= panInterval)) {
+                    cx = std::clamp(cx + moveX, 0, kCols - 1);
+                    cy = std::clamp(cy + moveY, 0, kRows - 1);
+                    lastMoveTick = now;
+                }
+
+                const Sint16 rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+                const Sint16 lt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+                const bool rtHeld = rt > kTriggerThreshold;
+                const bool ltHeld = lt > kTriggerThreshold;
+
+                if (rtHeld && (!prevRtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
+                    if (terrain.raiseAt(cx, cy)) {
+                        sfx.play(populous::SfxId::TerrainRaise);
+                        ++sculptCount;
+                    }
+                    lastSculptTick = now;
+                } else if (ltHeld && (!prevLtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
+                    if (terrain.lowerAt(cx, cy)) {
+                        sfx.play(populous::SfxId::TerrainLower);
+                        ++sculptCount;
+                    }
+                    lastSculptTick = now;
+                }
+                prevRtHeld = rtHeld;
+                prevLtHeld = ltHeld;
             }
-
-            const Sint16 rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-            const Sint16 lt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-            const bool rtHeld = rt > kTriggerThreshold;
-            const bool ltHeld = lt > kTriggerThreshold;
-
-            if (rtHeld && (!prevRtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
-                terrain.raiseAt(cx, cy);
-                lastSculptTick = now;
-            } else if (ltHeld && (!prevLtHeld || (now - lastSculptTick >= kSculptRepeatMs))) {
-                terrain.lowerAt(cx, cy);
-                lastSculptTick = now;
-            }
-            prevRtHeld = rtHeld;
-            prevLtHeld = ltHeld;
         }
 
-        if (!promptState.shouldPauseSimulation()) {
+        if (screen == populous::GameScreen::Playing && !promptState.shouldPauseSimulation()) {
             settlements.step(terrain, dt * kSpeedMultipliers[simSpeedIndex]);
+        }
+
+        {
+            const auto st = settlements.stats();
+            const populous::AchievementContext actx{
+                sculptCount,
+                miraclesCast,
+                volcanoesCast,
+                st.castles,
+                st.knights
+            };
+            const auto newlyUnlocked = achievements.evaluate(actx);
+            if (!newlyUnlocked.empty()) {
+                for (const auto& def : newlyUnlocked) {
+                    toastQueue.push(def.title, def.description);
+                }
+                achievements.save();
+            }
+            toastQueue.update(dt);
         }
 
         if (now - lastTitleTick >= 250) {
@@ -732,55 +1211,9 @@ int main(int argc, char* argv[]) {
         }
         drawSkyAndFireEffects(renderer, settlements, kTileSize, now);
 
-        // Mana bar & Miracle readiness HUD (top-left, anchored inside 10-foot TV safe-zone)
-        {
-            const int hudX = safeZone.x;
-            const int hudY = safeZone.y;
-            const int manaW = static_cast<int>(
-                (200.0f * settlements.mana()) / populous::SettlementSim::kMaxMana);
-            SDL_Rect manaBg{hudX, hudY, 204, 12};
-            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
-            SDL_RenderFillRect(renderer, &manaBg);
-            SDL_Rect manaFill{hudX + 2, hudY + 2, std::clamp(manaW, 0, 200), 8};
-            SDL_SetRenderDrawColor(renderer, 168, 85, 247, 255);
-            SDL_RenderFillRect(renderer, &manaFill);
-
-            const auto sel = settlements.selectedMiracle();
-            const float baseCd = std::max(0.01f, populous::SettlementSim::miracleBaseCooldown(sel));
-            const float curCd = settlements.miracleCooldown(sel);
-            const float readyFrac = std::clamp(1.0f - (curCd / baseCd), 0.0f, 1.0f);
-            SDL_Rect cdBg{hudX + 212, hudY, 84, 12};
-            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
-            SDL_RenderFillRect(renderer, &cdBg);
-            SDL_Rect cdFill{hudX + 214, hudY + 2, static_cast<int>(80.0f * readyFrac), 8};
-            if (settlements.isMiracleReady(sel)) {
-                SDL_SetRenderDrawColor(renderer, 34, 197, 94, 255);
-            } else if (curCd > 0.0f) {
-                SDL_SetRenderDrawColor(renderer, 251, 191, 36, 255);
-            } else {
-                SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
-            }
-            SDL_RenderFillRect(renderer, &cdFill);
-
-            SDL_Rect catBadge{hudX + 300, hudY, 12, 12};
-            switch (populous::SettlementSim::miracleCategory(sel)) {
-                case populous::MiracleCategory::EarthNature:
-                    SDL_SetRenderDrawColor(renderer, 34, 197, 94, 255);
-                    break;
-                case populous::MiracleCategory::FireSky:
-                    SDL_SetRenderDrawColor(renderer, 249, 115, 22, 255);
-                    break;
-                case populous::MiracleCategory::Blessing:
-                    SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
-                    break;
-            }
-            SDL_RenderFillRect(renderer, &catBadge);
-        }
-
         if (promptState.disconnectPromptActive()) {
             drawControllerDisconnectPrompt(renderer, safeZone, now);
         }
-
         SDL_Rect outerCursor{cx * kTileSize, cy * kTileSize, kTileSize, kTileSize};
         SDL_Rect innerCursor{cx * kTileSize + 2, cy * kTileSize + 2, kTileSize - 4, kTileSize - 4};
         SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
@@ -788,9 +1221,33 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
         SDL_RenderDrawRect(renderer, &innerCursor);
 
+        const auto safe = populous::computeSafeZoneRect(kLogicalW, kLogicalH, config.safeZoneMargin);
+        populous::drawHudOverlay(
+            renderer,
+            settlements,
+            terrain,
+            safe,
+            static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+
+        if (screen == populous::GameScreen::Title) {
+            populous::drawTitleMenuOverlay(renderer, safe, titleIndex, config);
+        } else if (screen == populous::GameScreen::Pause) {
+            populous::drawPauseMenuOverlay(
+                renderer,
+                safe,
+                pauseIndex,
+                config,
+                static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+        } else if (screen == populous::GameScreen::MiracleRadial) {
+            populous::drawMiracleRadialOverlay(renderer, safe, radial, settlements);
+        }
+
+        toastQueue.render(renderer, 1280);
+
         SDL_RenderPresent(renderer);
     }
 
+    sfx.shutdown();
     if (controller) {
         SDL_GameControllerClose(controller);
     }
