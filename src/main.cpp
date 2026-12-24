@@ -21,6 +21,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 #include "terrain_sim.hpp"
 #include "toast_renderer.hpp"
 #include "ui_overlay.hpp"
+#include "xbox_cert.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -332,6 +333,41 @@ void drawSkyAndFireEffects(SDL_Renderer* renderer, const populous::SettlementSim
     }
 }
 
+void drawControllerDisconnectPrompt(SDL_Renderer* renderer,
+                                    const populous::xbox::SafeRect& safeZone,
+                                    Uint32 now) {
+    const int boxW = std::min(460, safeZone.w);
+    const int boxH = 120;
+    const int boxX = safeZone.x + (safeZone.w - boxW) / 2;
+    const int boxY = safeZone.y + (safeZone.h - boxH) / 2;
+
+    SDL_Rect backdrop{boxX, boxY, boxW, boxH};
+    SDL_SetRenderDrawColor(renderer, 15, 23, 42, 240);
+    SDL_RenderFillRect(renderer, &backdrop);
+
+    const bool pulse = ((now / 400u) % 2u) == 0u;
+    SDL_SetRenderDrawColor(renderer, pulse ? 245 : 239, pulse ? 158 : 68, pulse ? 11 : 68, 255);
+    SDL_RenderDrawRect(renderer, &backdrop);
+    SDL_Rect innerBorder{boxX + 3, boxY + 3, boxW - 6, boxH - 6};
+    SDL_RenderDrawRect(renderer, &innerBorder);
+
+    // Controller glyph & alert bar inside TV safe-zone
+    SDL_Rect padBody{boxX + 28, boxY + 38, 64, 38};
+    SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+    SDL_RenderDrawRect(renderer, &padBody);
+    SDL_Rect padCrossV{boxX + 42, boxY + 49, 6, 16};
+    SDL_Rect padCrossH{boxX + 37, boxY + 54, 16, 6};
+    SDL_RenderFillRect(renderer, &padCrossV);
+    SDL_RenderFillRect(renderer, &padCrossH);
+
+    SDL_Rect alertBar{boxX + 114, boxY + 38, boxW - 142, 14};
+    SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
+    SDL_RenderFillRect(renderer, &alertBar);
+    SDL_Rect subBar{boxX + 114, boxY + 62, boxW - 180, 10};
+    SDL_SetRenderDrawColor(renderer, 203, 213, 225, 255);
+    SDL_RenderFillRect(renderer, &subBar);
+}
+
 populous::SfxId sfxForMiracle(populous::MiracleType m) noexcept {
     switch (m) {
         case populous::MiracleType::LightningStorm:
@@ -405,6 +441,13 @@ int main(int argc, char* argv[]) {
     constexpr int kTriggerThreshold = 16000;
     constexpr Uint32 kSculptRepeatMs = 140;
     constexpr Uint32 kMenuRepeatMs = 170;
+    const populous::xbox::SafeRect safeZone = populous::xbox::TvSafeZone::titleSafeRect(1280, 720);
+
+    std::string suspendSavePath = "suspend_state.bin";
+    if (char* prefPath = SDL_GetPrefPath("PepperPancoast", "PopulousRedux")) {
+        suspendSavePath = std::string(prefPath) + "suspend_state.bin";
+        SDL_free(prefPath);
+    }
 
     populous::AudioSfxEngine sfx;
     sfx.init();
@@ -435,6 +478,10 @@ int main(int argc, char* argv[]) {
     };
 
     SDL_GameController* controller = openFirstController();
+    populous::xbox::ControllerPromptState promptState;
+    if (controller) {
+        promptState.onControllerConnected();
+    }
 
     int cx = kCols / 2;
     int cy = kRows / 2;
@@ -442,6 +489,29 @@ int main(int argc, char* argv[]) {
     int simSpeedIndex = 1; // 0=Paused, 1=1x, 2=2x, 3=4x
     constexpr float kSpeedMultipliers[4] = {0.0f, 1.0f, 2.0f, 4.0f};
     bool running = true;
+
+    {
+        populous::xbox::SuspendSnapshot restored;
+        if (populous::xbox::loadSnapshotFromFile(suspendSavePath, restored)) {
+            terrain = std::move(restored.terrain);
+            settlements = std::move(restored.settlements);
+            cx = std::clamp(restored.cursorX, 0, kCols - 1);
+            cy = std::clamp(restored.cursorY, 0, kRows - 1);
+            simSpeedIndex = std::clamp(restored.simSpeedIndex, 0, 3);
+            showPlateaus = restored.showPlateaus;
+        }
+    }
+
+    auto saveSuspendState = [&]() {
+        populous::xbox::SuspendSnapshot snap;
+        snap.cursorX = cx;
+        snap.cursorY = cy;
+        snap.simSpeedIndex = simSpeedIndex;
+        snap.showPlateaus = showPlateaus;
+        snap.terrain = terrain;
+        snap.settlements = settlements;
+        populous::xbox::saveSnapshotToFile(suspendSavePath, snap);
+    };
 
     populous::ControlConfig config;
     populous::GameScreen screen = populous::GameScreen::Title;
@@ -563,10 +633,18 @@ int main(int argc, char* argv[]) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) {
+                saveSuspendState();
                 running = false;
+            } else if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_TERMINATING) {
+                saveSuspendState();
+            } else if (e.type == SDL_APP_DIDENTERFOREGROUND) {
+                lastFrameTick = SDL_GetTicks();
             } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
                 if (!controller && SDL_IsGameController(e.cdevice.which)) {
                     controller = SDL_GameControllerOpen(e.cdevice.which);
+                }
+                if (controller) {
+                    promptState.onControllerConnected();
                 }
             } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
                 if (controller) {
@@ -574,6 +652,7 @@ int main(int argc, char* argv[]) {
                     if (joy && SDL_JoystickInstanceID(joy) == e.cdevice.which) {
                         SDL_GameControllerClose(controller);
                         controller = openFirstController();
+                        promptState.onControllerDisconnected(controller != nullptr);
                     }
                 }
             } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -1043,7 +1122,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (screen == populous::GameScreen::Playing) {
+        if (screen == populous::GameScreen::Playing && !promptState.shouldPauseSimulation()) {
             settlements.step(terrain, dt * kSpeedMultipliers[simSpeedIndex]);
         }
 
@@ -1132,6 +1211,9 @@ int main(int argc, char* argv[]) {
         }
         drawSkyAndFireEffects(renderer, settlements, kTileSize, now);
 
+        if (promptState.disconnectPromptActive()) {
+            drawControllerDisconnectPrompt(renderer, safeZone, now);
+        }
         SDL_Rect outerCursor{cx * kTileSize, cy * kTileSize, kTileSize, kTileSize};
         SDL_Rect innerCursor{cx * kTileSize + 2, cy * kTileSize + 2, kTileSize - 4, kTileSize - 4};
         SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
