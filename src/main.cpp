@@ -295,6 +295,46 @@ void drawWhirlwind(SDL_Renderer* renderer, const populous::Whirlwind& w, int til
     SDL_RenderFillRect(renderer, &core);
 }
 
+void drawEarthNatureEffects(SDL_Renderer* renderer, const populous::SettlementSim& sim,
+                            int tileSize, int mapW, int mapH, Uint32 now) {
+    for (const auto& t : sim.earthquakeTremors()) {
+        const int jitter = static_cast<int>((now / 45u) % 3u) - 1;
+        const int r = populous::SettlementSim::kEarthquakeRadius;
+        SDL_Rect outer{
+            (t.x - r) * tileSize + 2 + jitter,
+            (t.y - r) * tileSize + 2 - jitter,
+            (r * 2 + 1) * tileSize - 4,
+            (r * 2 + 1) * tileSize - 4
+        };
+        SDL_SetRenderDrawColor(renderer, 217, 119, 6, 255);
+        SDL_RenderDrawRect(renderer, &outer);
+
+        SDL_Rect inner{
+            (t.x - 1) * tileSize + 4 - jitter,
+            (t.y - 1) * tileSize + 4 + jitter,
+            tileSize * 3 - 8,
+            tileSize * 3 - 8
+        };
+        SDL_SetRenderDrawColor(renderer, 251, 191, 36, 255);
+        SDL_RenderDrawRect(renderer, &inner);
+    }
+
+    for (const auto& surge : sim.floodSurges()) {
+        const int crest = static_cast<int>((now / 90u) % 4u);
+        const float ratio = std::clamp(
+            surge.remainingDuration / populous::SettlementSim::kFloodSurgeDuration, 0.0f, 1.0f);
+        const Uint8 washAlpha = static_cast<Uint8>(ratio * 64.0f);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_Rect wash{0, 0, mapW * tileSize, mapH * tileSize};
+        SDL_SetRenderDrawColor(renderer, 14, 165, 233, washAlpha);
+        SDL_RenderFillRect(renderer, &wash);
+        SDL_Rect border{crest * 2, crest * 2, mapW * tileSize - crest * 4, mapH * tileSize - crest * 4};
+        SDL_SetRenderDrawColor(renderer, 125, 211, 252, 220);
+        SDL_RenderDrawRect(renderer, &border);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
+}
+
 void drawSkyAndFireEffects(SDL_Renderer* renderer, const populous::SettlementSim& sim,
                            int tileSize, Uint32 now) {
     for (const auto& v : sim.volcanoes()) {
@@ -469,19 +509,26 @@ int main(int argc, char* argv[]) {
     int miraclesCast = achievements.persistedMiraclesCast();
     int volcanoesCast = achievements.persistedVolcanoesCast();
 
+    SDL_GameController* controller = openFirstController();
+    populous::xbox::ControllerPromptState promptState;
+    if (controller) {
+        promptState.onControllerConnected();
+    }
+
     auto recordMiracle = [&](bool cast, populous::MiracleType type) {
         if (!cast) return;
         ++miraclesCast;
         if (type == populous::MiracleType::Volcano) {
             ++volcanoesCast;
         }
+        if (controller) {
+            if (type == populous::MiracleType::Earthquake) {
+                SDL_GameControllerRumble(controller, 0xA000, 0xE000, 260);
+            } else if (type == populous::MiracleType::Flood || type == populous::MiracleType::Whirlwind) {
+                SDL_GameControllerRumble(controller, 0x6000, 0x9000, 180);
+            }
+        }
     };
-
-    SDL_GameController* controller = openFirstController();
-    populous::xbox::ControllerPromptState promptState;
-    if (controller) {
-        promptState.onControllerConnected();
-    }
 
     int cx = kCols / 2;
     int cy = kRows / 2;
@@ -1209,6 +1256,7 @@ int main(int argc, char* argv[]) {
         for (const auto& w : settlements.whirlwinds()) {
             drawWhirlwind(renderer, w, kTileSize, now);
         }
+        drawEarthNatureEffects(renderer, settlements, kTileSize, kCols, kRows, now);
         drawSkyAndFireEffects(renderer, settlements, kTileSize, now);
 
         if (promptState.disconnectPromptActive()) {
