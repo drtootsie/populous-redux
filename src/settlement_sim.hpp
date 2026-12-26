@@ -96,6 +96,17 @@ struct Whirlwind {
     std::uint32_t rngState = 1;
 };
 
+struct EarthquakeTremor {
+    int x = 0;
+    int y = 0;
+    float remainingDuration = 0.9f;
+};
+
+struct FloodSurge {
+    int newWaterline = 1;
+    float remainingDuration = 1.0f;
+};
+
 struct VolcanoEruption {
     std::uint32_t id = 0;
     int x = 0;
@@ -242,6 +253,8 @@ public:
     static constexpr int kEarthquakeRadius = 2;
     static constexpr int kEarthquakeBuildingDamage = 12;
     static constexpr int kEarthquakeFollowerDamage = 1;
+    static constexpr float kEarthquakeTremorDuration = 0.9f;
+    static constexpr float kFloodSurgeDuration = 1.0f;
 
     static constexpr float kWhirlwindDuration = 6.0f;
     static constexpr float kWhirlwindMoveInterval = 0.30f;
@@ -443,6 +456,8 @@ public:
         followers_.clear();
         swamps_.clear();
         whirlwinds_.clear();
+        earthquakeTremors_.clear();
+        floodSurges_.clear();
         volcanoes_.clear();
         lightningStorms_.clear();
         lightningFlashes_.clear();
@@ -668,6 +683,8 @@ public:
 
     const std::vector<SwampTrap>& swamps() const noexcept { return swamps_; }
     const std::vector<Whirlwind>& whirlwinds() const noexcept { return whirlwinds_; }
+    const std::vector<EarthquakeTremor>& earthquakeTremors() const noexcept { return earthquakeTremors_; }
+    const std::vector<FloodSurge>& floodSurges() const noexcept { return floodSurges_; }
     const std::vector<VolcanoEruption>& volcanoes() const noexcept { return volcanoes_; }
     const std::vector<LightningStorm>& lightningStorms() const noexcept { return lightningStorms_; }
     const std::vector<LightningFlash>& lightningFlashes() const noexcept { return lightningFlashes_; }
@@ -750,12 +767,14 @@ public:
                 damageArea(x, y, kEarthquakeRadius, kEarthquakeBuildingDamage, kEarthquakeFollowerDamage);
                 reconcileTerrainChanges(terrain);
                 pruneDestroyedEntities();
+                earthquakeTremors_.push_back(EarthquakeTremor{x, y, kEarthquakeTremorDuration});
                 break;
             }
             case MiracleType::Flood: {
                 if (terrain.waterline() >= TerrainMap::kMaxHeight - 1) return false;
                 terrain.setWaterline(terrain.waterline() + 1);
                 reconcileTerrainChanges(terrain);
+                floodSurges_.push_back(FloodSurge{terrain.waterline(), kFloodSurgeDuration});
                 break;
             }
             case MiracleType::Whirlwind: {
@@ -1622,9 +1641,20 @@ private:
             }
         }
 
+        for (auto& tremor : earthquakeTremors_) tremor.remainingDuration -= dt;
+        for (auto& surge : floodSurges_) surge.remainingDuration -= dt;
         for (auto& flash : lightningFlashes_) flash.remainingDuration -= dt;
         for (auto& impact : meteorImpacts_) impact.remainingDuration -= dt;
         for (auto& drop : fireDrops_) drop.remainingDuration -= dt;
+
+        earthquakeTremors_.erase(
+            std::remove_if(earthquakeTremors_.begin(), earthquakeTremors_.end(),
+                           [](const EarthquakeTremor& t) { return t.remainingDuration <= 0.0f; }),
+            earthquakeTremors_.end());
+        floodSurges_.erase(
+            std::remove_if(floodSurges_.begin(), floodSurges_.end(),
+                           [](const FloodSurge& s) { return s.remainingDuration <= 0.0f; }),
+            floodSurges_.end());
 
         whirlwinds_.erase(
             std::remove_if(whirlwinds_.begin(), whirlwinds_.end(),
@@ -2102,6 +2132,8 @@ private:
     std::vector<Follower> followers_;
     std::vector<SwampTrap> swamps_;
     std::vector<Whirlwind> whirlwinds_;
+    std::vector<EarthquakeTremor> earthquakeTremors_;
+    std::vector<FloodSurge> floodSurges_;
     std::vector<VolcanoEruption> volcanoes_;
     std::vector<LightningStorm> lightningStorms_;
     std::vector<LightningFlash> lightningFlashes_;

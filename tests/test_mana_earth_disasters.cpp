@@ -147,6 +147,13 @@ void testEarthquakeFracturesFlatlandsAndDamagesBuildings() {
     // Center 3x3 plateau at (5, 5)..(7, 7) is no longer flat.
     EXPECT(!map.isFlatSquare(5, 5, 3));
 
+    // Earthquake tremor visual effect is spawned and expires cleanly.
+    EXPECT(sim.earthquakeTremors().size() == 1);
+    for (int i = 0; i < 12; ++i) {
+        sim.step(map, 0.1f);
+    }
+    EXPECT(sim.earthquakeTremors().empty());
+
     // Terrace slope invariant |delta| <= 1 holds across the entire map.
     for (int y = 0; y < map.height(); ++y) {
         for (int x = 0; x < map.width(); ++x) {
@@ -178,6 +185,8 @@ void testFloodRaisesSeaLevel() {
     sim.grantMana(populous::SettlementSim::kFloodManaCost);
     EXPECT(sim.castMiracle(populous::MiracleType::Flood, map, 5, 5));
     EXPECT(map.waterline() == 1);
+    EXPECT(sim.floodSurges().size() == 1);
+    EXPECT(sim.floodSurges()[0].newWaterline == 1);
 
     // Height-1 coastal settlement and follower are submerged; height-2 Castle survives.
     EXPECT(sim.buildingAt(2, 2) == nullptr);
@@ -190,8 +199,39 @@ void testFloodRaisesSeaLevel() {
     for (int i = 0; i < 200; ++i) {
         sim.step(map, 0.2f);
     }
+    EXPECT(sim.floodSurges().empty());
     EXPECT(sim.miracleCooldown(populous::MiracleType::Flood) == 0.0f);
     EXPECT(!sim.castMiracle(populous::MiracleType::Flood, map, 5, 5));
+}
+
+void testFloodClearsSubmergedSwampsAndWhirlwindDrownsKnockback() {
+    populous::TerrainMap map(12, 12, 0);
+    for (int y = 1; y < 11; ++y) {
+        for (int x = 1; x < 11; ++x) {
+            map.setHeight(x, y, 1);
+        }
+    }
+    // High ridge at center (5, 5)
+    map.setHeight(5, 5, 2);
+
+    populous::SettlementSim sim;
+    sim.grantMana(populous::SettlementSim::kSwampManaCost + populous::SettlementSim::kFloodManaCost);
+    EXPECT(sim.castMiracle(populous::MiracleType::Swamp, map, 2, 2));
+    EXPECT(sim.swampAt(2, 2) != nullptr);
+
+    // Raising waterline to 1 submerges the height-1 swamp at (2, 2) and clears it.
+    EXPECT(sim.castMiracle(populous::MiracleType::Flood, map, 5, 5));
+    EXPECT(sim.swampAt(2, 2) == nullptr);
+
+    // Whirlwind on a tiny 1-tile island knocks surviving followers into adjacent water (drowning them).
+    populous::TerrainMap islet(9, 9, 0);
+    islet.setHeight(4, 4, 1);
+    populous::SettlementSim isletSim;
+    isletSim.grantMana(populous::SettlementSim::kWhirlwindManaCost);
+    EXPECT(isletSim.spawnFollower(islet, 4, 4, populous::Faction::Enemy));
+    EXPECT(isletSim.castMiracle(populous::MiracleType::Whirlwind, islet, 4, 4));
+    isletSim.step(islet, 0.45f);
+    EXPECT(isletSim.stats().enemyFollowers == 0);
 }
 
 void testWhirlwindSweepsDamagesAndExpires() {
@@ -222,6 +262,7 @@ int main() {
     testEarthquakeFracturesFlatlandsAndDamagesBuildings();
     testFloodRaisesSeaLevel();
     testWhirlwindSweepsDamagesAndExpires();
+    testFloodClearsSubmergedSwampsAndWhirlwindDrownsKnockback();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " assertion(s) failed.\n";
