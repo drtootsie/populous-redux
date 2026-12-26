@@ -79,6 +79,13 @@ enum class MiracleType : std::uint8_t {
     SpeedMarch = 11
 };
 
+enum class ArmageddonOutcome : std::uint8_t {
+    None = 0,
+    PlayerVictory = 1,
+    EnemyVictory = 2,
+    Draw = 3
+};
+
 struct SwampTrap {
     int x = 0;
     int y = 0;
@@ -196,6 +203,8 @@ struct SettlementStats {
     int activeVolcanoes = 0;
     int activeLightningStorms = 0;
     int activeFireRains = 0;
+    bool armageddonActive = false;
+    ArmageddonOutcome armageddonOutcome = ArmageddonOutcome::None;
 };
 
 class SettlementSim {
@@ -304,6 +313,9 @@ public:
     static constexpr int kSpeedMarchRadius = 6;
     static constexpr float kSpeedMarchDuration = 12.0f;
     static constexpr float kSpeedMarchMultiplier = 2.0f;
+
+    static constexpr float kArmageddonManaCost = 200.0f;
+    static constexpr int kMaxArmageddonFollowers = 128;
 
     static constexpr int capacityFor(BuildingType type) noexcept {
         switch (type) {
@@ -451,6 +463,16 @@ public:
         return MiracleCategory::EarthNature;
     }
 
+    static constexpr const char* armageddonOutcomeName(ArmageddonOutcome outcome) noexcept {
+        switch (outcome) {
+            case ArmageddonOutcome::None: return "None";
+            case ArmageddonOutcome::PlayerVictory: return "PlayerVictory";
+            case ArmageddonOutcome::EnemyVictory: return "EnemyVictory";
+            case ArmageddonOutcome::Draw: return "Draw";
+        }
+        return "None";
+    }
+
     void reset() {
         buildings_.clear();
         followers_.clear();
@@ -469,6 +491,10 @@ public:
         selectedMiracle_ = MiracleType::Swamp;
         miracleCooldowns_.fill(0.0f);
         mana_ = 0.0f;
+        armageddonActive_ = false;
+        armageddonOutcome_ = ArmageddonOutcome::None;
+        armageddonCenterX_ = 0;
+        armageddonCenterY_ = 0;
         nextId_ = 1;
         rngSeed_ = 0x9E3779B9u;
     }
@@ -504,24 +530,7 @@ public:
     }
 
     bool spawnFollower(const TerrainMap& terrain, int x, int y, Faction faction = Faction::Player) {
-        if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
-        if (static_cast<int>(followers_.size()) >= kMaxWanderingFollowers) return false;
-
-        Follower f;
-        f.id = nextId_++;
-        f.x = x;
-        f.y = y;
-        f.faction = faction;
-        f.hp = 3;
-        f.whistled = false;
-        f.charging = false;
-        f.moveTimer = 0.0f;
-        f.actionTimer = 0.0f;
-        rngSeed_ = rngSeed_ * 1664525u + 1013904223u;
-        f.rngState = rngSeed_ ^ (f.id * 2654435761u);
-        if (f.rngState == 0) f.rngState = 1;
-        followers_.push_back(f);
-        return true;
+        return spawnFollowerWithCap(terrain, x, y, faction, kMaxWanderingFollowers);
     }
 
     bool placeBuilding(const TerrainMap& terrain, int x, int y, BuildingType type,
@@ -679,6 +688,72 @@ public:
             }
         }
         return nullptr;
+    }
+
+    bool isArmageddonActive() const noexcept { return armageddonActive_; }
+    ArmageddonOutcome armageddonOutcome() const noexcept { return armageddonOutcome_; }
+    int armageddonCenterX() const noexcept { return armageddonCenterX_; }
+    int armageddonCenterY() const noexcept { return armageddonCenterY_; }
+
+    /// Triggers Armageddon End-Game: both tribes abandon all huts/castles and
+    /// charge to the island center for a final winner-take-all battle.
+    bool triggerArmageddon(const TerrainMap& terrain, bool requireMana = true) {
+        if (armageddonActive_ || armageddonOutcome_ != ArmageddonOutcome::None) return false;
+        if (requireMana && mana_ < kArmageddonManaCost) return false;
+
+        const int targetX = terrain.width() / 2;
+        const int targetY = terrain.height() / 2;
+        int centerX = -1;
+        int centerY = -1;
+        const int maxR = std::max(terrain.width(), terrain.height());
+        for (int r = 0; r <= maxR && centerX < 0; ++r) {
+            for (int dy = -r; dy <= r && centerX < 0; ++dy) {
+                for (int dx = -r; dx <= r && centerX < 0; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                    const int tx = targetX + dx;
+                    const int ty = targetY + dy;
+                    if (terrain.inBounds(tx, ty) && !terrain.isWater(tx, ty) && !terrain.isLava(tx, ty)) {
+                        centerX = tx;
+                        centerY = ty;
+                    }
+                }
+            }
+        }
+        if (centerX < 0) return false;
+
+        if (requireMana) {
+            mana_ -= kArmageddonManaCost;
+        }
+        armageddonActive_ = true;
+        armageddonCenterX_ = centerX;
+        armageddonCenterY_ = centerY;
+        magnet_.active = false;
+
+        std::vector<int> remainingPop(buildings_.size(), 0);
+        bool anyRemaining = false;
+        for (std::size_t idx = 0; idx < buildings_.size(); ++idx) {
+            if (buildings_[idx].hp <= 0 || buildings_[idx].population <= 0) continue;
+            remainingPop[idx] = buildings_[idx].population;
+            anyRemaining = true;
+        }
+        while (anyRemaining && static_cast<int>(followers_.size()) < kMaxArmageddonFollowers) {
+            anyRemaining = false;
+            for (std::size_t idx = 0; idx < buildings_.size(); ++idx) {
+                if (remainingPop[idx] <= 0) continue;
+                if (static_cast<int>(followers_.size()) >= kMaxArmageddonFollowers) break;
+                const auto& b = buildings_[idx];
+                spawnFollowerWithCap(terrain, b.x, b.y, b.faction, kMaxArmageddonFollowers);
+                --remainingPop[idx];
+                if (remainingPop[idx] > 0) anyRemaining = true;
+            }
+        }
+        buildings_.clear();
+
+        for (auto& f : followers_) {
+            f.whistled = false;
+            f.charging = false;
+        }
+        return true;
     }
 
     const std::vector<SwampTrap>& swamps() const noexcept { return swamps_; }
@@ -1205,6 +1280,8 @@ public:
         s.activeVolcanoes = static_cast<int>(volcanoes_.size());
         s.activeLightningStorms = static_cast<int>(lightningStorms_.size());
         s.activeFireRains = static_cast<int>(fireRains_.size());
+        s.armageddonActive = armageddonActive_;
+        s.armageddonOutcome = armageddonOutcome_;
         return s;
     }
 
@@ -1221,6 +1298,9 @@ public:
         updateDisasters(terrain, dt);
         updateFollowers(terrain, dt);
         updateBuildingsAndMana(terrain, dt);
+        if (armageddonActive_) {
+            resolveArmageddonOutcome();
+        }
     }
 
 private:
@@ -1731,6 +1811,52 @@ private:
                 continue;
             }
 
+            // Armageddon End-Game: both tribes charge to the center and fight to the last follower.
+            if (armageddonActive_) {
+                const Faction targetFaction =
+                    (f.faction == Faction::Player) ? Faction::Enemy : Faction::Player;
+                f.actionTimer += effDt;
+                bool engaged = false;
+                if (f.actionTimer >= kAttackInterval) {
+                    if (attackAdjacentEnemy(f.x, f.y, f.faction, f.strength)) {
+                        f.actionTimer -= kAttackInterval;
+                        engaged = true;
+                    } else {
+                        f.actionTimer = kAttackInterval;
+                    }
+                }
+                if (!engaged) {
+                    f.moveTimer += effDt;
+                    if (f.moveTimer >= kChargeMoveInterval) {
+                        f.moveTimer -= kChargeMoveInterval;
+                        const int distToCenter = std::max(
+                            std::abs(f.x - armageddonCenterX_),
+                            std::abs(f.y - armageddonCenterY_));
+                        const Follower* ef = findNearestFollowerForFaction(f.x, f.y, targetFaction, 1'000'000);
+                        bool stepped = false;
+                        if (ef != nullptr) {
+                            const int distToEnemy = std::max(
+                                std::abs(f.x - ef->x),
+                                std::abs(f.y - ef->y));
+                            if (distToEnemy <= 4 || distToCenter <= 3) {
+                                stepped = stepToward(terrain, f.x, f.y, ef->x, ef->y, f.rngState);
+                            }
+                        }
+                        if (!stepped && distToCenter > 0) {
+                            stepped = stepToward(terrain, f.x, f.y, armageddonCenterX_, armageddonCenterY_, f.rngState);
+                        }
+                        if (!stepped) {
+                            stepRandomLand(terrain, f.x, f.y, f.rngState);
+                        }
+                    }
+                }
+                if (triggerSwampAt(f.x, f.y)) {
+                    f.hp = 0;
+                }
+                remaining.push_back(f);
+                continue;
+            }
+
             // Paladin/Knight behavior: autonomous crusade to burn rival settlements.
             if (f.role == FollowerRole::Knight) {
                 const Faction targetFaction =
@@ -2128,6 +2254,45 @@ private:
         return nullptr;
     }
 
+    bool spawnFollowerWithCap(const TerrainMap& terrain, int x, int y, Faction faction, int maxFollowers) {
+        if (!terrain.inBounds(x, y) || terrain.isWater(x, y) || terrain.isLava(x, y)) return false;
+        if (static_cast<int>(followers_.size()) >= maxFollowers) return false;
+
+        Follower f;
+        f.id = nextId_++;
+        f.x = x;
+        f.y = y;
+        f.faction = faction;
+        f.hp = 3;
+        f.whistled = false;
+        f.charging = false;
+        f.moveTimer = 0.0f;
+        f.actionTimer = 0.0f;
+        f.rngState = deriveSeed(f.id);
+        followers_.push_back(f);
+        return true;
+    }
+
+    void resolveArmageddonOutcome() noexcept {
+        int playerAlive = 0;
+        int enemyAlive = 0;
+        for (const auto& f : followers_) {
+            if (f.hp <= 0) continue;
+            if (f.faction == Faction::Player) ++playerAlive;
+            else if (f.faction == Faction::Enemy) ++enemyAlive;
+        }
+        if (playerAlive > 0 && enemyAlive == 0) {
+            armageddonOutcome_ = ArmageddonOutcome::PlayerVictory;
+            armageddonActive_ = false;
+        } else if (enemyAlive > 0 && playerAlive == 0) {
+            armageddonOutcome_ = ArmageddonOutcome::EnemyVictory;
+            armageddonActive_ = false;
+        } else if (playerAlive == 0 && enemyAlive == 0) {
+            armageddonOutcome_ = ArmageddonOutcome::Draw;
+            armageddonActive_ = false;
+        }
+    }
+
     std::vector<Building> buildings_;
     std::vector<Follower> followers_;
     std::vector<SwampTrap> swamps_;
@@ -2145,6 +2310,10 @@ private:
     MiracleType selectedMiracle_ = MiracleType::Swamp;
     std::array<float, kMiracleCount> miracleCooldowns_{};
     float mana_ = 0.0f;
+    bool armageddonActive_ = false;
+    ArmageddonOutcome armageddonOutcome_ = ArmageddonOutcome::None;
+    int armageddonCenterX_ = 0;
+    int armageddonCenterY_ = 0;
     std::uint32_t nextId_ = 1;
     std::uint32_t rngSeed_ = 0x9E3779B9u;
 };
