@@ -15,7 +15,7 @@ Inspired by *Populous*, *Populous II*, and *Populous: The Beginning*.
 - [x] **Earth & Nature Disasters:** Cast *Swamp* (bog traps), *Earthquake* (fractures flatlands), *Flood* (raises sea level), *Whirlwind*.
 - [x] **Fire & Sky Disasters:** Cast *Volcano* (erupts permanent lava peak), *Lightning Storm*, *Meteor Strike*, and *Fire Rain*.
 - [x] **Blessings & Buffs:** *Fertile Land*, *Shield Aura*, *Convert Wildmen*, and *Speed March*.
-- [ ] **Armageddon End-Game:** Both gods' tribes abandon huts and charge to the center for a final winner-take-all battle.
+- [x] **Armageddon End-Game:** Both gods' tribes abandon huts and charge to the center for a final winner-take-all battle.
 
 ## 3. Campaign, AI & Achievements
 - [ ] **Rival God AI:** Competing god that sculpts its own flatlands, builds castles, sends Knights, and casts counter-disasters.

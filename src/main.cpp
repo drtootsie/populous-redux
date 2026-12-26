@@ -1060,6 +1060,11 @@ int main(int argc, char* argv[]) {
                                 sfx.play(populous::SfxId::Prayer);
                             }
                             break;
+                        case SDLK_z:
+                            if (settlements.triggerArmageddon(terrain)) {
+                                sfx.play(populous::SfxId::Prayer);
+                            }
+                            break;
                         case SDLK_TAB:
                             simSpeedIndex = (simSpeedIndex + 1) % 4;
                             sfx.play(populous::SfxId::MenuMove);
@@ -1198,17 +1203,28 @@ int main(int argc, char* argv[]) {
             const auto sel = settlements.selectedMiracle();
             const float cd = settlements.miracleCooldown(sel);
             const float mps = settlements.manaPerSecond(terrain);
-            char title[240];
+            const char* armTag = "";
+            if (st.armageddonActive) {
+                armTag = " | ARMAGEDDON";
+            } else if (st.armageddonOutcome != populous::ArmageddonOutcome::None) {
+                armTag = (st.armageddonOutcome == populous::ArmageddonOutcome::PlayerVictory)
+                    ? " | VICTORY"
+                    : (st.armageddonOutcome == populous::ArmageddonOutcome::EnemyVictory)
+                        ? " | DEFEAT"
+                        : " | DRAW";
+            }
+            char title[256];
             std::snprintf(
                 title, sizeof(title),
-                "Populous Redux | Mode:%s | Mir:%s(%.0f,%s%.1fs) | Pop:%d | Mana:%.0f(+%.1f/s) | CDx%.2f | %dx",
+                "Populous Redux | Mode:%s | Mir:%s(%.0f,%s%.1fs) | Pop:%d | Mana:%.0f(+%.1f/s) | CDx%.2f | %dx%s",
                 populous::SettlementSim::tribeModeName(settlements.tribeMode()),
                 populous::SettlementSim::miracleName(sel),
                 populous::SettlementSim::miracleManaCost(sel),
                 settlements.isMiracleReady(sel) ? "RDY " : "CD:",
                 cd,
                 st.totalPopulation, st.mana, mps, st.cooldownMultiplier,
-                static_cast<int>(kSpeedMultipliers[simSpeedIndex]));
+                static_cast<int>(kSpeedMultipliers[simSpeedIndex]),
+                armTag);
             SDL_SetWindowTitle(window, title);
         }
 
@@ -1250,6 +1266,19 @@ int main(int argc, char* argv[]) {
             drawBuilding(renderer, b, kTileSize);
         }
         drawPapalMagnet(renderer, settlements.magnet(), kTileSize);
+        if (settlements.isArmageddonActive()) {
+            const int acx = settlements.armageddonCenterX();
+            const int acy = settlements.armageddonCenterY();
+            const int pulse = ((now / 150) % 2 == 0) ? 2 : 0;
+            SDL_Rect beacon{
+                acx * kTileSize + 2 - pulse,
+                acy * kTileSize + 2 - pulse,
+                kTileSize - 5 + pulse * 2,
+                kTileSize - 5 + pulse * 2
+            };
+            SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+            SDL_RenderDrawRect(renderer, &beacon);
+        }
         for (const auto& f : settlements.followers()) {
             drawFollower(renderer, f, kTileSize);
         }
