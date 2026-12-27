@@ -115,6 +115,7 @@ if(BUILD_TESTING)
 
     add_executable(test_game_feel tests/test_game_feel.cpp)
     target_include_directories(test_game_feel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${SDL2_INCLUDE_DIRS})
+    target_compile_definitions(test_game_feel PRIVATE SDL_MAIN_HANDLED)
     if(TARGET SDL2::SDL2)
         target_link_libraries(test_game_feel PRIVATE SDL2::SDL2)
     else()
